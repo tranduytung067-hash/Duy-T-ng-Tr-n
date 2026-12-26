@@ -29,7 +29,7 @@ class WidgetSyncWorker(
             return Result.success()
         }
         return when (val res = repo.refreshSummary(forceRefresh = false)) {
-            is ApiResult.Success -> Result.success()
+            is ApiResult.Success<*> -> Result.success()
             is ApiResult.Error -> when {
                 res.isUnauthorized -> Result.failure()
                 res.isOffline -> Result.retry()

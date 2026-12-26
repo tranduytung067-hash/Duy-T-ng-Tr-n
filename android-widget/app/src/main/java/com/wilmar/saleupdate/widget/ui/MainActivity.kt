@@ -144,7 +144,7 @@ private fun CompanionScreen(
         statusMessage = "Đang ghép nối với Sale Update..."
         val targetServer = incomingServer ?: serverUrl
         when (val res = repo.pairWithCode(targetServer, code)) {
-            is ApiResult.Success -> {
+            is ApiResult.Success<WidgetSummary> -> {
                 summary = res.data
                 isLoggedIn = true
                 serverUrl = repo.store.serverUrl
@@ -271,7 +271,7 @@ private fun CompanionScreen(
                                     errorMessage = null
                                     statusMessage = null
                                     when (val res = repo.login(serverUrl, email, password)) {
-                                        is ApiResult.Success -> {
+                                        is ApiResult.Success<WidgetSummary> -> {
                                             password = ""
                                             summary = res.data
                                             isLoggedIn = true
@@ -325,7 +325,7 @@ private fun CompanionScreen(
                                     loading = true
                                     errorMessage = null
                                     when (val res = repo.pairWithCode(serverUrl, pairCode)) {
-                                        is ApiResult.Success -> {
+                                        is ApiResult.Success<WidgetSummary> -> {
                                             pairCode = ""
                                             summary = res.data
                                             isLoggedIn = true
@@ -412,7 +412,7 @@ private fun CompanionScreen(
                                                 scope.launch {
                                                     loading = true
                                                     when (val r = repo.switchEmployee(emp)) {
-                                                        is ApiResult.Success -> summary = r.data
+                                                        is ApiResult.Success<WidgetSummary> -> summary = r.data
                                                         is ApiResult.Error -> errorMessage = r.message
                                                     }
                                                     loading = false
@@ -460,7 +460,7 @@ private fun CompanionScreen(
                             loading = true
                             errorMessage = null
                             when (val res = repo.refreshSummary(forceRefresh = true)) {
-                                is ApiResult.Success -> {
+                                is ApiResult.Success<WidgetSummary> -> {
                                     summary = res.data
                                     statusMessage = "Đã làm mới dữ liệu Widget!"
                                 }
@@ -478,7 +478,7 @@ private fun CompanionScreen(
                     enabled = !loading,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(if (loading) "Đang đồng bộ..." : "Cập nhật dữ liệu ngay")
+                    Text(if (loading) "Đang đồng bộ..." else "Cập nhật dữ liệu ngay")
                 }
 
                 OutlinedButton(

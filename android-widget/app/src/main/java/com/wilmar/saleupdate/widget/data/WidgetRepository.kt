@@ -11,10 +11,12 @@ class WidgetRepository(private val context: Context) {
 
     suspend fun login(serverUrl: String, email: String, password: String): ApiResult<WidgetSummary> {
         store.serverUrl = serverUrl
-        return when (val auth = api.login(store.serverUrl, email, password)) {
+        val auth: ApiResult<Pair<String, WidgetUser>> = api.login(store.serverUrl, email, password)
+        return when (auth) {
             is ApiResult.Error -> auth
-            is ApiResult.Success -> {
-                val (token, user) = auth.data
+            is ApiResult.Success<Pair<String, WidgetUser>> -> {
+                val token = auth.data.first
+                val user = auth.data.second
                 store.saveSession(token, user)
                 WidgetSyncScheduler.schedulePeriodic(context, store.syncIntervalMinutes)
                 refreshSummary(forceRefresh = true)
@@ -24,10 +26,12 @@ class WidgetRepository(private val context: Context) {
 
     suspend fun pairWithCode(serverUrl: String, code: String): ApiResult<WidgetSummary> {
         store.serverUrl = serverUrl
-        return when (val auth = api.exchangePairingCode(store.serverUrl, code)) {
+        val auth: ApiResult<Pair<String, WidgetUser>> = api.exchangePairingCode(store.serverUrl, code)
+        return when (auth) {
             is ApiResult.Error -> auth
-            is ApiResult.Success -> {
-                val (token, user) = auth.data
+            is ApiResult.Success<Pair<String, WidgetUser>> -> {
+                val token = auth.data.first
+                val user = auth.data.second
                 store.saveSession(token, user)
                 WidgetSyncScheduler.schedulePeriodic(context, store.syncIntervalMinutes)
                 refreshSummary(forceRefresh = true)
@@ -42,9 +46,12 @@ class WidgetRepository(private val context: Context) {
         }
 
         val employeeFilter = if (store.isSupervisor) store.selectedEmployee else null
-        return when (val res = api.fetchSummary(store.serverUrl, token, employeeFilter, forceRefresh)) {
-            is ApiResult.Success -> {
-                val (rawJson, summary) = res.data
+        val res: ApiResult<Pair<String, WidgetSummary>> =
+            api.fetchSummary(store.serverUrl, token, employeeFilter, forceRefresh)
+        return when (res) {
+            is ApiResult.Success<Pair<String, WidgetSummary>> -> {
+                val rawJson = res.data.first
+                val summary = res.data.second
                 store.cachedSummaryJson = rawJson
                 store.lastError = null
                 store.lastSyncEpochMs = System.currentTimeMillis()

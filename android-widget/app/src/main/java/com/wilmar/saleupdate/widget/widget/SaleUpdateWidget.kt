@@ -18,6 +18,7 @@ import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.color.ColorProvider
+import androidx.glance.unit.ColorProvider as GlanceColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -424,7 +425,7 @@ private fun WidgetRoot(
 private fun MetricPair(
     label: String,
     value: String,
-    valueColor: ColorProvider,
+    valueColor: GlanceColorProvider,
     modifier: GlanceModifier,
 ) {
     Column(modifier = modifier) {
