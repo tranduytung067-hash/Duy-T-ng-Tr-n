@@ -1,0 +1,48 @@
+name: Build Android Widget APK & AAB
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'android-widget/**'
+      - '.github/workflows/build-android-widget.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-widget
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Build Release AAB (unsigned unless signing secrets added)
+        run: gradle bundleRelease --stacktrace
+
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sale-update-widget-debug-apk
+          path: android-widget/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload Release AAB Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sale-update-widget-release-aab
+          path: android-widget/app/build/outputs/bundle/release/app-release.aab

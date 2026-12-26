@@ -5,7 +5,7 @@ import { SheetDataState, UserPermission, ThiDuaBlock, InventoryItem } from '../t
  * Powered by IndexedDB with in-memory caching and localStorage metadata fallback.
  */
 
-const DB_NAME = 'FMCG_SHEET_CACHE_V2';
+const DB_NAME = 'FMCG_SHEET_CACHE_V3';
 const DB_VERSION = 1;
 
 // Object Store names

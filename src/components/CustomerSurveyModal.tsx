@@ -668,9 +668,7 @@ export function SurveySettingsModal({
               <h3 className="text-sm font-extrabold uppercase tracking-wide text-slate-900">
                 Cấu hình Google Apps Script (Sheet Khảo Sát)
               </h3>
-              <p className="text-[11px] text-slate-500">
-                Nhân viên gửi khảo sát & ảnh trực tiếp vào Sheet mà không cần đăng nhập Google
-              </p>
+              
             </div>
           </div>
           <button

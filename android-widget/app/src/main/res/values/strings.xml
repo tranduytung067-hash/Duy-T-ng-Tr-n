@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sale Update Widget</string>
+    <string name="widget_name">Sale Update – Tổng Quan</string>
+    <string name="widget_description">Hiển thị doanh số, ngành hàng, kích hoạt, trưng bày và thi đua trực tiếp trên màn hình chính.</string>
+</resources>

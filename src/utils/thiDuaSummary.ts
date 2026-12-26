@@ -1,4 +1,4 @@
-import { ThiDuaBlock, CompetitionProgramConfig } from '../types';
+import { ThiDuaBlock, CompetitionProgramConfig, DynamicColumnConfig } from '../types';
 import { cleanEmployeeName } from './sheetParser';
 import { isProgramActiveStrict, isProgramArchivedStrict } from './competitionService';
 
@@ -564,30 +564,136 @@ export const sortEmployeesByOriginalOrder = (nameA: string, nameB: string): numb
   return nameA.localeCompare(nameB, 'vi');
 };
 
+function inferBaseColRoleAndFormat(colCode: string, label: string): {
+  role: DynamicColumnConfig['role'];
+  format: DynamicColumnConfig['format'];
+} {
+  const norm = label.toLowerCase().replace(/[\s\n]+/g, ' ').trim();
+  const code = colCode.toUpperCase().trim();
+
+  if (norm.includes('nhân viên')) {
+    return { role: 'employee_name', format: 'text' };
+  }
+  if (
+    norm.includes('tiền thưởng') ||
+    norm.includes('tổng thưởng') ||
+    ['E', 'N', 'U', 'AC', 'AO', 'AV', 'BC', 'BI'].includes(code)
+  ) {
+    return { role: 'bonus', format: 'currency' };
+  }
+  if (norm.includes('%') || norm.includes('hoàn thành') || ['M', 'T', 'BA'].includes(code)) {
+    return { role: 'percentage', format: 'percentage' };
+  }
+  if (norm.includes('xét thưởng') || norm.includes('trạng thái') || ['D', 'AB', 'AN', 'AU', 'BB', 'BH'].includes(code)) {
+    return { role: 'evaluation', format: 'text' };
+  }
+  if (norm.includes('chỉ tiêu')) {
+    return { role: 'target', format: 'number' };
+  }
+  if (norm.includes('thực hiện')) {
+    return { role: 'actual', format: 'number' };
+  }
+  return { role: 'general', format: 'number' };
+}
+
+export function getDefaultColumnsForBaseProgram(progId: string): DynamicColumnConfig[] | undefined {
+  const base = BASE_PROGRAM_SPECS.find((b) => b.id === progId);
+  if (!base) return undefined;
+
+  const validSheetCols = base.columns.filter((c) => /^[A-Z]{1,3}$/i.test(c.colCode));
+  if (validSheetCols.length === 0) return undefined;
+
+  return validSheetCols.map((c, idx) => {
+    const { role, format } = inferBaseColRoleAndFormat(c.colCode, c.label);
+    return {
+      id: `col_${progId}_${c.colCode}_${idx}`,
+      label: c.label,
+      colLetter: c.colCode.toUpperCase(),
+      role,
+      format,
+      isVisible: true
+    };
+  });
+}
+
+function buildDynamicColumnsAndGetter(
+  cpColumns: DynamicColumnConfig[],
+  fallbackTitle?: string
+) {
+  const columns =
+    cpColumns && cpColumns.length > 0
+      ? cpColumns.map((c, cIdx) => ({
+          id: c.id,
+          key: c.id || `${c.colLetter.toUpperCase()}_${cIdx}`,
+          label: c.label,
+          colCode: c.colLetter.toUpperCase(),
+          colLetter: c.colLetter.toUpperCase(),
+          role: c.role,
+          format: c.format
+        }))
+      : [
+          { id: 'col_name', key: 'B', label: 'Tên\nNhân Viên', colCode: 'B', colLetter: 'B', role: 'employee_name' as const },
+          { id: 'col_bonus', key: 'E', label: 'Tiền\nThưởng', colCode: 'E', colLetter: 'E', role: 'bonus' as const }
+        ];
+
+  const getValue = (r: Record<string, string>, colCode: string) => {
+    const matchedCol = columns.find((c) => c.colCode === colCode || c.key === colCode || c.id === colCode);
+    let val = (matchedCol?.id ? r[matchedCol.id] : '') || r[colCode] || r[matchedCol?.label || ''] || '';
+    if (!val && matchedCol) {
+      val = r[matchedCol.colCode] || r[matchedCol.colCode.toLowerCase()] || '';
+    }
+    if (matchedCol?.role === 'employee_name') {
+      return val || r['Tên Nhân Viên'] || r['Nhân Viên'] || '-';
+    }
+    if (matchedCol?.role === 'bonus' || matchedCol?.format === 'currency') {
+      if (!val || val === '0' || val === '-') return '0 ₫';
+      if (typeof val === 'string' && val.includes('₫')) return val;
+      const n = parseCleanNumber(val);
+      return n > 0 ? `${n.toLocaleString('vi-VN')} ₫` : '0 ₫';
+    }
+    if (matchedCol?.role === 'percentage' || matchedCol?.format === 'percentage') {
+      if (val && String(val).includes('%')) return val;
+      const n = parseCleanNumber(val);
+      const pct = n <= 1 && n > 0 ? n * 100 : n;
+      return n > 0 ? `${pct.toFixed(1)}%` : (val || '-');
+    }
+    return val || '-';
+  };
+
+  return { columns, getValue, fallbackTitle };
+}
+
 export function buildProgramSpecs(customPrograms: CompetitionProgramConfig[]) {
+  // Deduplicate strictly by program id (latest wins)
+  const uniqueMap = new Map<string, CompetitionProgramConfig>();
+  for (const prog of customPrograms) {
+    if (prog && prog.id) {
+      uniqueMap.set(prog.id, prog);
+    }
+  }
+  const uniquePrograms = Array.from(uniqueMap.values());
   const matchedConfigIds = new Set<string>();
 
   const baseList = BASE_PROGRAM_SPECS.map((base) => {
-    const liveConfig =
-      customPrograms.find((p) => p.id === base.id) ||
-      customPrograms.find(
-        (p) =>
-          (p.title && base.title && p.title.trim().toLowerCase() === base.title.trim().toLowerCase()) ||
-          (p.shortTitle && base.shortTitle && p.shortTitle.trim().toLowerCase() === base.shortTitle.trim().toLowerCase())
-      );
+    // CRITICAL: Match strictly by exact program id so renaming any program NEVER hijacks another program
+    const liveConfig = uniqueMap.get(base.id);
 
     if (liveConfig) {
       matchedConfigIds.add(liveConfig.id);
     }
 
     let title = liveConfig?.title || base.title;
-    if (base.id === 'bot_mi_meizan' && (title === 'Thi đua Bột Mì Meizan Gold Số 11' || !title)) {
+    if (base.id === 'bot_mi_meizan' && !liveConfig?.title) {
+      title = 'Thi đua Tổng Sản Lượng Bột Mì';
+    } else if (base.id === 'bot_mi_meizan' && title === 'Thi đua Bột Mì Meizan Gold Số 11') {
       title = 'Thi đua Tổng Sản Lượng Bột Mì';
     }
     let shortTitle = liveConfig?.shortTitle || base.shortTitle;
     if (base.id === 'bot_mi_meizan' && (shortTitle === 'Bột Mì Meizan' || !shortTitle)) {
       shortTitle = 'Tổng SL Bột Mì';
     }
+
+    const hasCustomColumns = Boolean(liveConfig && Array.isArray(liveConfig.columns) && liveConfig.columns.length > 0);
     const range = liveConfig?.range || base.range;
     const isActive = liveConfig ? isProgramActiveStrict(liveConfig) : false;
     const isArchived = liveConfig ? isProgramArchivedStrict(liveConfig) : false;
@@ -599,6 +705,22 @@ export function buildProgramSpecs(customPrograms: CompetitionProgramConfig[]) {
       tiers: liveConfig?.tiers || baseScheme.tiers || [],
       details: liveConfig?.details || baseScheme.details || []
     };
+
+    if (hasCustomColumns && liveConfig?.columns) {
+      const { columns, getValue } = buildDynamicColumnsAndGetter(liveConfig.columns, title);
+      return {
+        ...base,
+        title,
+        shortTitle,
+        range,
+        isActive,
+        isArchived,
+        isCustom: true,
+        columns,
+        getValue,
+        scheme
+      };
+    }
 
     return {
       ...base,
@@ -612,27 +734,10 @@ export function buildProgramSpecs(customPrograms: CompetitionProgramConfig[]) {
     };
   });
 
-  const customList = customPrograms
-    .filter((p) => !matchedConfigIds.has(p.id) && (p.isCustom || !BASE_PROGRAM_SPECS.some((b) =>
-      b.id === p.id ||
-      (p.title && b.title && p.title.trim().toLowerCase() === b.title.trim().toLowerCase()) ||
-      (p.shortTitle && b.shortTitle && p.shortTitle.trim().toLowerCase() === b.shortTitle.trim().toLowerCase())
-    )))
+  const customList = uniquePrograms
+    .filter((p) => !matchedConfigIds.has(p.id))
     .map((cp) => {
-      const columns = (cp.columns && cp.columns.length > 0)
-        ? cp.columns.map((c, cIdx) => ({
-            id: c.id,
-            key: c.id || `${c.colLetter.toUpperCase()}_${cIdx}`,
-            label: c.label,
-            colCode: c.colLetter.toUpperCase(),
-            colLetter: c.colLetter.toUpperCase(),
-            role: c.role,
-            format: c.format
-          }))
-        : [
-            { id: 'col_name', key: 'B', label: 'Tên\nNhân Viên', colCode: 'B', colLetter: 'B', role: 'employee_name' as const },
-            { id: 'col_bonus', key: 'E', label: 'Tiền\nThưởng', colCode: 'E', colLetter: 'E', role: 'bonus' as const }
-          ];
+      const { columns, getValue } = buildDynamicColumnsAndGetter(cp.columns || [], cp.title);
 
       return {
         id: cp.id,
@@ -650,29 +755,7 @@ export function buildProgramSpecs(customPrograms: CompetitionProgramConfig[]) {
           tiers: cp.tiers || [],
           details: cp.details || []
         },
-        getValue: (r: Record<string, string>, colCode: string) => {
-          const matchedCol = columns.find((c) => c.colCode === colCode || c.key === colCode || c.id === colCode);
-          let val = (matchedCol?.id ? r[matchedCol.id] : '') || r[colCode] || r[matchedCol?.label || ''] || '';
-          if (!val && matchedCol) {
-            val = r[matchedCol.colCode] || r[matchedCol.colCode.toLowerCase()] || '';
-          }
-          if (matchedCol?.role === 'employee_name') {
-            return val || r['Tên Nhân Viên'] || r['Nhân Viên'] || '-';
-          }
-          if (matchedCol?.role === 'bonus' || matchedCol?.format === 'currency') {
-            if (!val || val === '0' || val === '-') return '0 ₫';
-            if (typeof val === 'string' && val.includes('₫')) return val;
-            const n = parseCleanNumber(val);
-            return n > 0 ? `${n.toLocaleString('vi-VN')} ₫` : '0 ₫';
-          }
-          if (matchedCol?.role === 'percentage' || matchedCol?.format === 'percentage') {
-            if (val && String(val).includes('%')) return val;
-            const n = parseCleanNumber(val);
-            const pct = n <= 1 && n > 0 ? n * 100 : n;
-            return n > 0 ? `${pct.toFixed(1)}%` : (val || '-');
-          }
-          return val || '-';
-        }
+        getValue
       };
     });
 
@@ -680,7 +763,6 @@ export function buildProgramSpecs(customPrograms: CompetitionProgramConfig[]) {
 }
 
 export function getProgramColMap(progId: string, customPrograms: CompetitionProgramConfig[]) {
-  if (PROGRAM_COL_MAP[progId]) return PROGRAM_COL_MAP[progId];
   const cp = customPrograms.find((p) => p.id === progId);
   if (cp && cp.columns && cp.columns.length > 0) {
     const nameCol = cp.columns.find((c) => c.role === 'employee_name')?.colLetter?.toUpperCase() || cp.columns[0].colLetter.toUpperCase();
@@ -690,10 +772,65 @@ export function getProgramColMap(progId: string, customPrograms: CompetitionProg
     const statusCol = cp.columns.find((c) => c.role === 'evaluation')?.colLetter?.toUpperCase();
     return { nameCol, bonusCol, statusCol };
   }
+  if (PROGRAM_COL_MAP[progId]) return PROGRAM_COL_MAP[progId];
   return { nameCol: 'B', bonusCol: 'E', statusCol: 'D' };
 }
 
 export type BuiltProgramSpec = ReturnType<typeof buildProgramSpecs>[number];
+
+export function findMatchingThiDuaBlock(
+  blocks: ThiDuaBlock[],
+  spec: { id: string; title: string; shortTitle?: string; range?: string; isCustom?: boolean }
+): ThiDuaBlock | undefined {
+  if (!blocks || blocks.length === 0) return undefined;
+
+  // Pass 1: Strict match by exact programId across ALL blocks
+  const exactById = blocks.find((b) => b.programId && b.programId === spec.id);
+  if (exactById) return exactById;
+
+  // Never let a block stamped with a DIFFERENT programId match another program
+  const eligibleBlocks = blocks.filter((b) => !b.programId || b.programId === spec.id);
+
+  // Pass 2: Range match on un-owned blocks (or matching startCol if range is configured)
+  if (spec.range) {
+    const specRangeUpper = spec.range.toUpperCase().trim();
+    const byRange = eligibleBlocks.find((b) => b.range && b.range.toUpperCase().trim() === specRangeUpper);
+    if (byRange) return byRange;
+  }
+
+  // Pass 3: Legacy un-owned blocks by exact title / shortTitle / legacy hints
+  const specTitleLower = (spec.title || '').trim().toLowerCase();
+  const specShortLower = (spec.shortTitle || '').trim().toLowerCase();
+
+  const byName = eligibleBlocks.find((b) => {
+    const bName = (b.programName || '').trim().toLowerCase();
+    if (bName && specTitleLower && bName === specTitleLower) return true;
+    if (bName && specShortLower && bName === specShortLower) return true;
+    return false;
+  });
+  if (byName) return byName;
+
+  if (!spec.isCustom) {
+    const byLegacyHint = eligibleBlocks.find((b) => {
+      const bName = (b.programName || '').toLowerCase();
+      if (spec.id === 'bot_mi_meizan' && bName.includes('bột mì')) return true;
+      if (spec.range && b.startCol && b.startCol.toUpperCase() === spec.range.split(':')[0].replace(/\d+/g, '').toUpperCase()) return true;
+      return false;
+    });
+    if (byLegacyHint) return byLegacyHint;
+  } else {
+    const byCustomLegacy = eligibleBlocks.find((b) => {
+      const bName = (b.programName || '').toLowerCase();
+      if ((specTitleLower.includes('hạt nêm') || spec.id.includes('hat_nem')) && bName.includes('hạt nêm')) return true;
+      if ((specTitleLower.includes('horeca') || spec.id.includes('horeca')) && (bName.includes('horeca') || b.startCol.toUpperCase() === 'BZ')) return true;
+      if (spec.range && b.startCol && b.startCol.toUpperCase() === spec.range.split(':')[0].replace(/\d+/g, '').toUpperCase()) return true;
+      return false;
+    });
+    if (byCustomLegacy) return byCustomLegacy;
+  }
+
+  return undefined;
+}
 
 export function computeThiDuaEmployeeSummary(
   blocks: ThiDuaBlock[],
@@ -703,23 +840,7 @@ export function computeThiDuaEmployeeSummary(
   const empMap = new Map<string, Record<string, { rawAmount: string; numAmount: number; status: string }>>();
 
   visibleProgramSpecs.forEach((spec) => {
-    const blockData = blocks.find((b) => {
-      if (b.programId && b.programId === spec.id) return true;
-      if (b.programName.trim().toLowerCase() === spec.title.trim().toLowerCase()) return true;
-      if (spec.shortTitle && b.programName.trim().toLowerCase() === spec.shortTitle.trim().toLowerCase()) return true;
-      if (spec.id === 'bot_mi_meizan') {
-        return b.programName.toLowerCase().includes('bột mì');
-      }
-      if (spec.title.toLowerCase().includes('hạt nêm') || spec.id.includes('hat_nem')) {
-        return b.programName.toLowerCase().includes('hạt nêm');
-      }
-      if (spec.title.toLowerCase().includes('horeca') || spec.id.includes('horeca')) {
-        return b.programName.toLowerCase().includes('horeca') || b.startCol.toUpperCase() === 'BZ';
-      }
-      if (spec.range && b.range && b.range.toUpperCase() === spec.range.toUpperCase()) return true;
-      if (spec.range && b.startCol && b.startCol.toUpperCase() === spec.range.split(':')[0].replace(/\d+/g, '')) return true;
-      return false;
-    });
+    const blockData = findMatchingThiDuaBlock(blocks, spec);
     const rows = blockData?.rows || [];
 
     const colMap = getProgramColMap(spec.id, customPrograms);

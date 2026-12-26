@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { User, ChevronDown, Check, X, Search } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -60,6 +60,17 @@ export function EmployeeSelect({
     ? availableEmployees.filter((emp) => emp.toLowerCase().includes(normalizedQuery))
     : availableEmployees;
 
+  const sizerCandidates = useMemo(() => {
+    const list = [...availableEmployees];
+    if (showAllOption) {
+      list.push(compact ? 'NV: Tất cả' : 'Tất cả');
+    }
+    if (selectedEmployeeName) {
+      list.push(compact && selectedEmployeeName === 'Tất cả' ? 'NV: Tất cả' : selectedEmployeeName);
+    }
+    return Array.from(new Set(list));
+  }, [availableEmployees, showAllOption, compact, selectedEmployeeName]);
+
   return (
     <div className={`relative ${className ? className : 'inline-block'} text-left ${isOpen ? 'z-40' : 'z-10'}`} ref={containerRef}>
       <button
@@ -67,21 +78,45 @@ export function EmployeeSelect({
         onClick={() => setIsOpen(!isOpen)}
         className={
           compact
-            ? `w-full ${buttonHeightClass || 'min-h-[44px] sm:min-h-0 h-11 sm:h-9'} flex items-center justify-between gap-1 bg-white ${borderClass || 'border border-slate-300 hover:border-emerald-500'} rounded-xl px-2.5 py-1.5 shadow-2xs transition-all text-left cursor-pointer outline-none active:scale-[0.98] ${isOpen ? 'ring-2 ring-emerald-500/20 border-emerald-500' : ''}`
+            ? `w-full ${buttonHeightClass || 'min-h-[44px] sm:min-h-0 h-11 sm:h-9'} flex items-center justify-between gap-1.5 bg-white ${borderClass || 'border border-slate-300 hover:border-emerald-500'} rounded-xl px-2.5 py-1.5 shadow-2xs transition-all text-left cursor-pointer outline-none active:scale-[0.98] ${isOpen ? 'ring-2 ring-emerald-500/20 border-emerald-500' : ''}`
             : `w-full min-h-[44px] sm:min-h-0 flex items-center justify-between gap-2 bg-white ${borderClass || 'border border-emerald-500/80'} rounded-xl px-3.5 py-2 shadow-2xs hover:border-emerald-600 transition-all text-left cursor-pointer active:scale-[0.98] ${isOpen ? 'ring-2 ring-emerald-500/20' : ''}`
         }
       >
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <User className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-          <div className="truncate min-w-0">
+          <div className="min-w-0 flex-1">
             {!compact ? (
               <>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block leading-none mb-0.5">Nhân Viên</span>
-                <span className="text-xs sm:text-sm font-extrabold text-slate-900 truncate block leading-tight">{selectedEmployeeName}</span>
+                <span className="grid">
+                  {sizerCandidates.map((label) => (
+                    <span
+                      key={`sizer-${label}`}
+                      aria-hidden="true"
+                      className="col-start-1 row-start-1 invisible h-0 overflow-hidden whitespace-nowrap pointer-events-none select-none text-xs sm:text-sm font-extrabold leading-tight"
+                    >
+                      {label}
+                    </span>
+                  ))}
+                  <span className="col-start-1 row-start-1 text-xs sm:text-sm font-extrabold text-slate-900 truncate block leading-tight">
+                    {selectedEmployeeName}
+                  </span>
+                </span>
               </>
             ) : (
-              <span className="text-xs font-semibold text-slate-800 truncate block leading-tight">
-                {selectedEmployeeName === 'Tất cả' ? 'NV: Tất cả' : selectedEmployeeName}
+              <span className="grid">
+                {sizerCandidates.map((label) => (
+                  <span
+                    key={`sizer-${label}`}
+                    aria-hidden="true"
+                    className="col-start-1 row-start-1 invisible h-0 overflow-hidden whitespace-nowrap pointer-events-none select-none text-xs font-semibold leading-tight"
+                  >
+                    {label}
+                  </span>
+                ))}
+                <span className="col-start-1 row-start-1 text-xs font-semibold text-slate-800 truncate block leading-tight">
+                  {selectedEmployeeName === 'Tất cả' ? 'NV: Tất cả' : selectedEmployeeName}
+                </span>
               </span>
             )}
           </div>
@@ -97,7 +132,7 @@ export function EmployeeSelect({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 5, scale: 0.98 }}
             transition={{ duration: 0.12 }}
-            className="hidden md:flex absolute left-0 mt-1.5 min-w-[240px] max-w-xs bg-white border border-slate-200 rounded-xl shadow-[0_12px_28px_rgba(0,0,0,0.12)] p-2 z-50 flex-col gap-1 text-slate-800"
+            className="hidden md:flex absolute left-0 mt-1.5 min-w-full w-max max-w-[min(90vw,360px)] bg-white border border-slate-200 rounded-xl shadow-[0_12px_28px_rgba(0,0,0,0.12)] p-2 z-50 flex-col gap-1 text-slate-800"
           >
             <div className="max-h-[300px] overflow-y-auto flex flex-col gap-0.5 scrollbar-thin">
               {showAllOption && (
@@ -168,7 +203,7 @@ export function EmployeeSelect({
             <div className="flex items-center justify-between px-5 py-2.5 border-b border-slate-100 shrink-0">
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900">Chọn Nhân Viên</h3>
-                <p className="text-[11px] text-slate-500">Chạm 1 lần để lọc dữ liệu</p>
+                
               </div>
               <button
                 type="button"

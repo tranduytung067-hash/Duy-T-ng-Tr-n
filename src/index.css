@@ -1,6 +1,11 @@
 /* Hallmark v2.0.0 | built: the project | redesign: polish | scope: src/index.css, src/App.tsx, src/components/AppSidebar.tsx, src/components/GrowthTableView.tsx, src/components/KPICards.tsx | note: Sale Update primary view (4-KPI + employee table) is owned by untouched src/components/EmployeeTable.tsx; polish targets shared shell, tokens, KPICards, and GrowthTableView */
 @import "tailwindcss";
 
+@keyframes target-metrics-in {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 @theme {
   --font-sans: Arial, Helvetica, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
@@ -37,7 +42,8 @@
 }
 
 html {
-  height: 100%;
+  min-height: 100%;
+  height: auto;
   width: 100%;
   overflow-x: clip;
   -webkit-text-size-adjust: 100%;
@@ -56,7 +62,6 @@ body {
   width: 100%;
   min-height: 100%;
   min-height: -webkit-fill-available;
-  overflow-x: clip;
   touch-action: pan-y pinch-zoom;
 }
 
@@ -81,6 +86,23 @@ textarea:focus-visible,
 [tabindex]:focus-visible {
   outline: 2px solid var(--accent-brand);
   outline-offset: 2px;
+}
+
+.focus-inset:focus-visible {
+  outline-offset: -2px;
+}
+
+.recharts-wrapper,
+.recharts-wrapper:focus,
+.recharts-wrapper:focus-visible,
+.recharts-wrapper *:focus,
+.recharts-wrapper *:focus-visible,
+.recharts-surface:focus,
+.recharts-surface:focus-visible,
+.recharts-layer:focus,
+.recharts-layer:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 button:disabled {
@@ -128,6 +150,7 @@ button:disabled {
     border: 1px solid var(--border-hairline);
     border-radius: 0.75rem;
     overflow-x: auto;
+    overflow-y: hidden;
   }
 }
 
@@ -146,7 +169,9 @@ button:disabled {
 }
 
 #app-desktop-sidebar {
-  height: 100dvh;
+  height: calc(100vh / var(--app-zoom, 1));
+  height: calc(100dvh / var(--app-zoom, 1));
+  align-self: flex-start;
 }
 
 #app-main-header {
@@ -164,7 +189,8 @@ button:disabled {
     top: 0;
     margin-top: 0;
   }
-  #app-main-header button.mobile-header-icon-btn {
+  #app-main-header button.mobile-header-icon-btn,
+  #mobile-bottom-navigation-bar button {
     min-width: 44px;
     min-height: 44px;
   }
@@ -285,7 +311,7 @@ button:disabled {
 
 #employee-sales-table-card > div:first-child > div > div:first-child > span {
   display: block;
-  text-transform: lowercase;
+  text-transform: capitalize;
   letter-spacing: normal;
   font-weight: 600;
   font-size: 0.75rem;
@@ -293,7 +319,7 @@ button:disabled {
 }
 
 #employee-sales-table-card > div:first-child > div > div:first-child > span::first-letter {
-  text-transform: uppercase;
+  text-transform: capitalize;
 }
 
 #employee-sales-table-card > div:first-child > div > div:nth-child(2),
@@ -314,14 +340,14 @@ button:disabled {
 
 #employee-sales-table-card h2,
 #employee-sales-table-card h4 {
-  text-transform: lowercase;
+  text-transform: capitalize;
   letter-spacing: normal;
   font-weight: 700;
 }
 
 #employee-sales-table-card h2::first-letter,
 #employee-sales-table-card h4::first-letter {
-  text-transform: uppercase;
+  text-transform: capitalize;
 }
 
 #employee-sales-table-card > div:nth-child(2) > div:nth-child(3) > div.rounded-xl.overflow-hidden {
@@ -347,18 +373,17 @@ button:disabled {
   border-bottom: 1px solid var(--border-hairline);
   background-color: var(--bg-surface-subtle);
   color: var(--ink-secondary);
-  text-transform: none;
+  text-transform: capitalize;
   letter-spacing: normal;
-  font-weight: 600;
-  font-size: 0.75rem;
+  font-weight: 700;
 }
 
 #employee-sales-table-card thead th:first-child {
-  text-transform: lowercase;
+  text-transform: capitalize;
 }
 
 #employee-sales-table-card thead th:first-child::first-letter {
-  text-transform: uppercase;
+  text-transform: capitalize;
 }
 
 #employee-sales-table-card tbody {
@@ -392,21 +417,21 @@ button:disabled {
 }
 
 #employee-sales-table-card tfoot {
-  border-top: 1px solid var(--border-control);
+  border-top: 2px solid var(--border-control);
   border-left: 0;
   border-right: 0;
   border-bottom: 0;
-  background-color: var(--bg-surface-subtle);
+  background-color: var(--bg-surface-muted);
   color: var(--ink-primary);
   font-weight: 700;
 }
 
 #employee-sales-table-card tfoot tr {
-  border-top: 1px solid var(--border-control);
+  border-top: 2px solid var(--border-control);
   border-left: 0;
   border-right: 0;
   border-bottom: 0;
-  background-color: var(--bg-surface-subtle);
+  background-color: var(--bg-surface-muted);
   color: var(--ink-primary);
 }
 
@@ -417,18 +442,157 @@ button:disabled {
 }
 
 #employee-sales-table-card tfoot td:first-child {
-  text-transform: lowercase;
+  text-transform: capitalize;
   letter-spacing: normal;
   font-weight: 700;
+  color: var(--ink-primary);
 }
 
 #employee-sales-table-card tfoot td:first-child::first-letter {
-  text-transform: uppercase;
+  text-transform: capitalize;
 }
 
 @media (max-width: 767px) {
   #employee-sales-table-card tfoot td:first-child {
+    background-color: var(--bg-surface-muted);
+  }
+}
+
+@layer components {
+  table.app-data-table:not(.pdf-print-table) {
+    font-variant-numeric: tabular-nums;
+  }
+
+  table.app-data-table:not(.pdf-print-table) > thead > tr > th {
     background-color: var(--bg-surface-subtle);
+    color: var(--ink-secondary);
+    border-bottom: 1px solid var(--border-hairline);
+    font-weight: 700;
+    text-transform: capitalize;
+    letter-spacing: normal;
+  }
+
+  table.app-data-table:not(.pdf-print-table) > tfoot > tr,
+  table.app-data-table:not(.pdf-print-table) > tbody > tr.app-table-total {
+    background-color: var(--bg-surface-muted);
+    color: var(--ink-primary);
+    font-weight: 700;
+  }
+
+  table.app-data-table:not(.pdf-print-table) > tfoot > tr > td,
+  table.app-data-table:not(.pdf-print-table) > tbody > tr.app-table-total > td {
+    border-top: 2px solid var(--border-control);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (max-width: 767px) {
+  table.app-data-table:not(.pdf-print-table) > thead > tr > th {
+    border-inline-color: transparent;
+  }
+
+  table.app-data-table:not(.pdf-print-table) > tbody > tr > td {
+    border-inline-color: transparent;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+}
+
+body,
+body :where(.uppercase, .lowercase, .normal-case) {
+  text-transform: capitalize;
+}
+
+body :is(input, textarea, [contenteditable], code, pre, kbd, samp, a[href^="mailto:"]) {
+  text-transform: none;
+}
+
+body :is(input, textarea)::placeholder {
+  text-transform: capitalize;
+}
+
+/* ============================================================================
+   TẾT THANH LỊCH – ĐINH MÙI 2027 THEME LAYER (MOBILE APP ONLY < 1024px)
+   Scoped under @media (max-width: 1023px) and html[data-app-theme="tet_2027"].
+   Excludes Zalo PNG/PDF export containers & print tables to preserve crisp exports.
+   ============================================================================ */
+@media (max-width: 1023px) {
+  html[data-app-theme="tet_2027"] {
+    --bg-canvas: #FFF9F4;
+    --bg-surface: #FFFFFF;
+    --bg-surface-subtle: #FFF3EC;
+    --bg-surface-muted: #FCEEE6;
+    --border-hairline: #F0E3DB;
+    --border-control: #E4D0C2;
+    --border-control-hover: #D9B66F;
+    --ink-primary: #202938;
+    --ink-secondary: #435062;
+    --ink-muted: #748091;
+    --ink-on-brand: #FFFFFF;
+    --accent-brand: #078D68;
+    --accent-brand-hover: #056F52;
+    --accent-brand-soft: #E9F7F2;
+    --accent-brand-ring: rgba(217, 182, 111, 0.28);
+    --accent-teal: #078D68;
+    --accent-danger: #C93636;
+    --accent-gold: #D9B66F;
+    --accent-peach: #F5D8D5;
+    --accent-tet-red: #C93636;
+    --shadow-hairline: 0 2px 10px -2px rgba(217, 182, 111, 0.14), 0 1px 2px 0 rgba(32, 41, 56, 0.03);
+    --shadow-sticky-col: 3px 0 10px -2px rgba(143, 107, 41, 0.1);
+  }
+
+  /* Low-specificity warm canvas, surface, border & typography harmonization */
+  html[data-app-theme="tet_2027"] body :where(.bg-slate-50):not(.pdf-print-table, .pdf-print-table *, [id^="pdf-page-"], [id^="pdf-page-"] *, #monthly-report-card, #monthly-report-card *, #zalo-monthly-report-card, #zalo-monthly-report-card *) {
+    background-color: #FFF3EC;
+  }
+
+  html[data-app-theme="tet_2027"] body :where(.bg-slate-100):not(.pdf-print-table, .pdf-print-table *, [id^="pdf-page-"], [id^="pdf-page-"] *, #monthly-report-card, #monthly-report-card *, #zalo-monthly-report-card, #zalo-monthly-report-card *) {
+    background-color: #FCEEE6;
+  }
+
+  html[data-app-theme="tet_2027"] body :where(.border-slate-200, .border-slate-200\/90, .border-slate-200\/80, .border-slate-100):not(.pdf-print-table, .pdf-print-table *, [id^="pdf-page-"], [id^="pdf-page-"] *, #monthly-report-card, #monthly-report-card *, #zalo-monthly-report-card, #zalo-monthly-report-card *) {
+    border-color: #F0E3DB;
+  }
+
+  html[data-app-theme="tet_2027"] body :where(.border-slate-300):not(.pdf-print-table, .pdf-print-table *, [id^="pdf-page-"], [id^="pdf-page-"] *, #monthly-report-card, #monthly-report-card *, #zalo-monthly-report-card, #zalo-monthly-report-card *) {
+    border-color: #E4D0C2;
+  }
+
+  html[data-app-theme="tet_2027"] body :where(.text-slate-900, .text-slate-800):not(.pdf-print-table, .pdf-print-table *, [id^="pdf-page-"], [id^="pdf-page-"] *, #monthly-report-card, #monthly-report-card *, #zalo-monthly-report-card, #zalo-monthly-report-card *) {
+    color: #202938;
+  }
+
+  html[data-app-theme="tet_2027"] body :where(.text-slate-600, .text-slate-500):not(.pdf-print-table, .pdf-print-table *, [id^="pdf-page-"], [id^="pdf-page-"] *, #monthly-report-card, #monthly-report-card *, #zalo-monthly-report-card, #zalo-monthly-report-card *) {
+    color: #748091;
+  }
+
+  /* Primary emerald brand alignment with #078D68 */
+  html[data-app-theme="tet_2027"] body :where(.bg-emerald-600):not(.pdf-print-table, .pdf-print-table *, [id^="pdf-page-"], [id^="pdf-page-"] *) {
+    background-color: #078D68;
+  }
+
+  html[data-app-theme="tet_2027"] body :where(.hover\:bg-emerald-700:hover):not(.pdf-print-table, .pdf-print-table *) {
+    background-color: #056F52;
+  }
+
+  html[data-app-theme="tet_2027"] body :where(.text-emerald-600, .text-emerald-700):not(.pdf-print-table, .pdf-print-table *) {
+    color: #078D68;
+  }
+
+  /* Warm card edge polish */
+  html[data-app-theme="tet_2027"] body :where(.bg-white.rounded-xl, .bg-white.rounded-2xl):not(.pdf-print-table, .pdf-print-table *, [id^="pdf-page-"], [id^="pdf-page-"] *, #monthly-report-card, #monthly-report-card *, #zalo-monthly-report-card, #zalo-monthly-report-card *) {
+    box-shadow: 0 2px 10px -3px rgba(217, 182, 111, 0.14), 0 1px 2px 0 rgba(32, 41, 56, 0.03);
+  }
+
+  /* Subtle champagne gold border highlight on modals */
+  html[data-app-theme="tet_2027"] .app-modal-overlay > div {
+    border-color: #E7D0A7;
+    box-shadow: 0 20px 45px -12px rgba(32, 41, 56, 0.18), 0 0 0 1px rgba(217, 182, 111, 0.22);
+  }
+
+  /* Export/print containers remain pure white */
+  html[data-app-theme="tet_2027"] :is(#monthly-report-card, #zalo-monthly-report-card, [id^="pdf-page-"], .pdf-print-table) {
+    background-color: #FFFFFF;
   }
 }
 

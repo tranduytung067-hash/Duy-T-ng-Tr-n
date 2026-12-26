@@ -3,6 +3,14 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  applyWidgetCors,
+  handleWidgetExchange,
+  handleWidgetLogin,
+  handleWidgetLogout,
+  handleWidgetPair,
+  handleWidgetSummary,
+} from './server/widgetService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -46,22 +54,96 @@ function listenSafe(app: express.Express, port: number, label: string): Promise<
 
 async function startServer() {
   const app = express();
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
   
   // Fast health check endpoints for Cloud Run, Kubernetes, and Nginx probes
   app.all(['/api/health', '/health', '/_health', '/ping'], (_req, res) => {
     res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
   });
 
+  // Android Home Screen Widget API (scoped CORS, 16kb body cap, strict server-side auth & RBAC)
+  app.use('/api/widget', applyWidgetCors, express.json({ limit: '16kb' }));
+  app.post('/api/widget/login', handleWidgetLogin);
+  app.post('/api/widget/pair', handleWidgetPair);
+  app.post('/api/widget/exchange', handleWidgetExchange);
+  app.post('/api/widget/logout', handleWidgetLogout);
+  app.get('/api/widget/summary', handleWidgetSummary);
+
   app.use('/api/survey', express.json({ limit: '8mb' }));
 
   const isAllowedAppsScriptUrl = (urlStr: unknown): urlStr is string => {
     if (typeof urlStr !== 'string') return false;
-    const trimmed = urlStr.trim();
-    return (
-      trimmed.startsWith('https://script.google.com/macros/s/') ||
-      trimmed.startsWith('https://script.googleusercontent.com/')
-    );
+    try {
+      const target = new URL(urlStr.trim());
+      if (target.protocol !== 'https:' || target.username || target.password || target.port) return false;
+      if (target.hostname === 'script.google.com') return target.pathname.startsWith('/macros/s/');
+      if (target.hostname === 'script.googleusercontent.com') return target.pathname.startsWith('/macros/');
+      return false;
+    } catch {
+      return false;
+    }
   };
+  
+  async function fetchAppsScript(targetUrl: string, requestBody: string): Promise<Response> {
+    let currentUrl = targetUrl;
+    let method = 'POST';
+    let body: string | undefined = requestBody;
+    const signal = AbortSignal.timeout(15000);
+  
+    for (let redirects = 0; redirects <= 3; redirects += 1) {
+      const response = await fetch(currentUrl, {
+        method,
+        redirect: 'manual',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body,
+        signal,
+      });
+  
+      if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+      const location = response.headers.get('location');
+      if (!location) return response;
+      if (redirects === 3) throw new Error('Apps Script redirect limit exceeded');
+  
+      const nextUrl = new URL(location, currentUrl).toString();
+      if (!isAllowedAppsScriptUrl(nextUrl)) throw new Error('Apps Script redirect destination rejected');
+      if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) {
+        method = 'GET';
+        body = undefined;
+      }
+      currentUrl = nextUrl;
+    }
+  
+    throw new Error('Apps Script redirect limit exceeded');
+  }
+  
+  async function readLimitedResponse(response: Response, maxBytes = 256 * 1024): Promise<string> {
+    const reader = response.body?.getReader();
+    if (!reader) return '';
+    const decoder = new TextDecoder();
+    let text = '';
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel();
+          throw new Error('Apps Script response exceeded size limit');
+        }
+        text += decoder.decode(value, { stream: true });
+      }
+      return text + decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
+  }
 
   app.post('/api/survey/test', async (req, res) => {
     try {
@@ -74,14 +156,9 @@ async function startServer() {
       }
 
       const targetUrl = appsScriptUrl.trim();
-      const response = await fetch(targetUrl, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'ping' }),
-      });
+      const response = await fetchAppsScript(targetUrl, JSON.stringify({ action: 'ping' }));
 
-      const rawText = await response.text();
+      const rawText = await readLimitedResponse(response);
       if (!response.ok) {
         return res.status(502).json({
           ok: false,
@@ -99,13 +176,13 @@ async function startServer() {
           error: isHtmlLogin
             ? 'Apps Script yêu cầu đăng nhập Google. Vui lòng chọn quyền truy cập "Bất kỳ ai (Anyone)" khi triển khai Web App.'
             : undefined,
-          raw: rawText.slice(0, 300),
         });
       }
     } catch (err: any) {
-      return res.status(500).json({
+      console.error('[Survey] Connectivity test failed:', err);
+      return res.status(502).json({
         ok: false,
-        error: err?.message || 'Không thể kết nối tới Google Apps Script.',
+        error: 'Không thể kết nối tới Google Apps Script hoặc URL chuyển hướng không được phép.',
       });
     }
   });
@@ -128,14 +205,9 @@ async function startServer() {
       }
 
       const targetUrl = appsScriptUrl.trim();
-      const response = await fetch(targetUrl, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(payload),
-      });
+      const response = await fetchAppsScript(targetUrl, JSON.stringify(payload));
 
-      const rawText = await response.text();
+      const rawText = await readLimitedResponse(response);
       if (!response.ok) {
         return res.status(502).json({
           ok: false,
@@ -148,7 +220,7 @@ async function startServer() {
         if (parsed && parsed.ok === false) {
           return res.status(400).json({
             ok: false,
-            error: parsed.error || 'Apps Script xử lý thất bại.'
+            error: 'Apps Script xử lý thất bại.'
           });
         }
         return res.status(200).json({ ok: true, ...parsed });
@@ -166,9 +238,10 @@ async function startServer() {
         });
       }
     } catch (err: any) {
-      return res.status(500).json({
+      console.error('[Survey] Submission failed:', err);
+      return res.status(502).json({
         ok: false,
-        error: err?.message || 'Lỗi kết nối máy chủ khi gửi khảo sát.'
+        error: 'Không thể gửi khảo sát tới Google Apps Script.',
       });
     }
   });

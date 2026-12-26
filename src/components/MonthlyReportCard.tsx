@@ -12,9 +12,15 @@ import {
   CheckCircle2,
   XCircle
 } from 'lucide-react';
-import { db, collection, onSnapshot } from '../firebase';
+import { subscribeLeaveRequests, subscribeMarketEvaluations, subscribeAttendanceHistory } from '../utils/firestoreStores';
 import { cleanEmployeeName, sortAndFormatEmployeeNames, matchCttbEmployee, matchCttbProgram, ALLOWED_EMPLOYEES_UP_TO_TUAN } from '../utils/sheetParser';
-import { formatDateToVN } from '../utils/cycleHelper';
+import {
+  buildCycleAttendanceMapFromSheetRow,
+  formatDateToVN,
+  isValidIsoDateRange,
+  resolveAttendanceCycleDates,
+  resolveAttendanceMapValueForDate,
+} from '../utils/cycleHelper';
 import { mockCttbEmployeeDetails, matchProgramName, DEFAULT_MEIZAN_RECORDS } from './CttbProgress';
 
 interface LeaveRequest {
@@ -43,6 +49,8 @@ export interface MonthlyReportCardProps {
   tuNhienRecords?: any[];
   meizanRecords?: any[];
   attendanceSelectedCycle?: string;
+  cycleStartDate?: string;
+  cycleEndDate?: string;
   cardRef?: React.RefObject<HTMLDivElement>;
   id?: string;
   isMobileFormat?: boolean;
@@ -66,6 +74,8 @@ export default function MonthlyReportCard({
   tuNhienRecords = [],
   meizanRecords = [],
   attendanceSelectedCycle,
+  cycleStartDate,
+  cycleEndDate,
   cardRef,
   id = 'monthly-report-card',
   isMobileFormat = false
@@ -82,67 +92,36 @@ export default function MonthlyReportCard({
   });
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, 'market_evaluations'), (snapshot) => {
-      const list: any[] = [];
-      snapshot.forEach((doc) => {
-        list.push({ id: doc.id, ...doc.data() });
-      });
-      setMarketEvaluations(list);
-      try {
-        localStorage.setItem('gs_evaluations', JSON.stringify(list));
-      } catch {}
-    }, (error) => {
-      console.error('Firestore market_evaluations subscription failed:', error);
-    });
-    return () => unsubscribe();
+    const unsubEvals = subscribeMarketEvaluations((list) => setMarketEvaluations(list));
+    const unsubLeave = subscribeLeaveRequests((list) => setLeaveRequests(list as LeaveRequest[]));
+    const unsubHistory = subscribeAttendanceHistory((list) => setHistoryList(list));
+    return () => {
+      unsubEvals();
+      unsubLeave();
+      unsubHistory();
+    };
   }, []);
 
-  useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, 'leave_requests'), (snapshot) => {
-      const list: LeaveRequest[] = [];
-      snapshot.forEach((doc) => {
-        list.push({ id: doc.id, ...doc.data() } as LeaveRequest);
-      });
-      setLeaveRequests(list);
-    }, (error) => {
-      console.error('Firestore LeaveRequest subscription failed:', error);
-    });
-    return () => unsubscribe();
-  }, []);
-
-  useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, 'attendance_history'), (snapshot) => {
-      const list: any[] = [];
-      snapshot.forEach((doc) => {
-        list.push({ id: doc.id, ...doc.data() });
-      });
-      setHistoryList(list);
-    }, (error) => {
-      console.error('Firestore attendance_history subscription failed:', error);
-    });
-    return () => unsubscribe();
-  }, []);
+  const effectiveConfigStart = useMemo(
+    () => (isValidIsoDateRange(cycleStartDate, cycleEndDate) ? cycleStartDate : (isValidIsoDateRange(startDate, endDate) ? startDate : undefined)),
+    [cycleStartDate, cycleEndDate, startDate, endDate]
+  );
+  const effectiveConfigEnd = useMemo(
+    () => (isValidIsoDateRange(cycleStartDate, cycleEndDate) ? cycleEndDate : (isValidIsoDateRange(startDate, endDate) ? endDate : undefined)),
+    [cycleStartDate, cycleEndDate, startDate, endDate]
+  );
 
   const selectedCycle = useMemo(() => {
     if (attendanceSelectedCycle) return attendanceSelectedCycle;
-    if (!endDate) return '';
-    const parts = endDate.split('-');
-    if (parts.length < 2) return '';
-    const eY = parseInt(parts[0], 10);
-    const eM = parseInt(parts[1], 10);
-    const year = eY;
-    const monthIndex = eM - 1;
-    return `${year}-${monthIndex}`;
-  }, [endDate, attendanceSelectedCycle]);
+    return resolveAttendanceCycleDates(undefined, effectiveConfigStart, effectiveConfigEnd).option.value;
+  }, [attendanceSelectedCycle, effectiveConfigStart, effectiveConfigEnd]);
 
-  const isCurrentCycle = useMemo(() => {
-    if (!selectedCycle) return true;
-    const now = new Date();
-    const currentActiveMonth = now.getDate() >= 21 ? (now.getMonth() === 11 ? 0 : now.getMonth() + 1) : now.getMonth();
-    const currentActiveYear = now.getDate() >= 21 && now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear();
-    const currentActiveCycle = `${currentActiveYear}-${currentActiveMonth}`;
-    return selectedCycle === currentActiveCycle;
-  }, [selectedCycle]);
+  const cycleResolution = useMemo(
+    () => resolveAttendanceCycleDates(selectedCycle, effectiveConfigStart, effectiveConfigEnd),
+    [selectedCycle, effectiveConfigStart, effectiveConfigEnd]
+  );
+
+  const isCurrentCycle = cycleResolution.isCurrentCycle;
 
   const formatMoney = (num: number) => {
     return num !== undefined && num !== null ? num.toLocaleString('vi-VN') + ' đ' : '0 đ';
@@ -647,7 +626,17 @@ export default function MonthlyReportCard({
       });
     }
 
-    const activeMeizanList = meizanRecords && meizanRecords.length > 0 ? meizanRecords : DEFAULT_MEIZAN_RECORDS;
+    const hasSheetData = Boolean(
+      (cttbData && Object.keys(cttbData).length > 0) ||
+      (tuNhienRecords && tuNhienRecords.length > 0) ||
+      (trungBayListData && trungBayListData.length > 0)
+    );
+    const activeMeizanList =
+      meizanRecords && meizanRecords.length > 0
+        ? meizanRecords
+        : hasSheetData
+          ? []
+          : DEFAULT_MEIZAN_RECORDS;
 
     const getEmpProgStats = (emp: string, prog: string): { thamGia: number; dat: number; khongBoAnh: number } => {
       const isTuNhien = cleanCompare(prog, 'Trưng Bày Tự Nhiên');
@@ -682,7 +671,7 @@ export default function MonthlyReportCard({
         const mockEmpKey = mockCttbEmployeeDetails['Trưng Bày Tự Nhiên']
           ? Object.keys(mockCttbEmployeeDetails['Trưng Bày Tự Nhiên']).find((e) => cleanCompare(e, emp))
           : undefined;
-        if ((!tuNhienRecords || tuNhienRecords.length === 0) && mockEmpKey) {
+        if (!hasSheetData && (!tuNhienRecords || tuNhienRecords.length === 0) && mockEmpKey) {
           const m = mockCttbEmployeeDetails['Trưng Bày Tự Nhiên'][mockEmpKey];
           return { thamGia: m.khThamGia || 0, dat: m.khDat || 0, khongBoAnh: m.khKhongBoAnh || 0 };
         }
@@ -717,7 +706,23 @@ export default function MonthlyReportCard({
         return { thamGia: 0, dat: 0, khongBoAnh: 0 };
       }
 
-      // 3. All other CTTB programs -> trungBayListData -> cttbData -> mockCttbEmployeeDetails
+      // 3. All other CTTB programs -> cttbData (Tổng Hợp TB) -> trungBayListData -> mockCttbEmployeeDetails
+      if (cttbData && Object.keys(cttbData).length > 0) {
+        const empKey = Object.keys(cttbData).find((k) => cleanCompare(k, emp));
+        if (empKey && cttbData[empKey]) {
+          const progKey = Object.keys(cttbData[empKey]).find((p) => cleanCompare(p, prog) || matchProgramName(p, prog));
+          if (progKey && cttbData[empKey][progKey]) {
+            const item = cttbData[empKey][progKey];
+            const tg = Math.max(0, item.khThamGia || 0);
+            return {
+              thamGia: tg,
+              dat: Math.min(tg, Math.max(0, item.khDat || 0)),
+              khongBoAnh: Math.min(tg, Math.max(0, item.khKhongBoAnh || 0)),
+            };
+          }
+        }
+      }
+
       if (trungBayListData && trungBayListData.length > 0) {
         let rawKhDat = 0;
         let rawKhThamGia = 0;
@@ -751,10 +756,10 @@ export default function MonthlyReportCard({
             (row._rawCells?.[5]?.f || row._rawCells?.[5]?.v) ||
             ''
           ).toString().trim();
-          const lowerF = progName.toLowerCase();
-          if (!progName || lowerF === 'tên cttb' || lowerF === 'tên chương trình' || lowerF === 'cttb' || lowerF === 'f') return;
-
           const canonicalProg = matchCttbProgram(progCode, progName) || progName;
+          const lowerF = canonicalProg.toLowerCase();
+          if (!canonicalProg || lowerF === 'tên cttb' || lowerF === 'tên chương trình' || lowerF === 'cttb' || lowerF === 'f') return;
+
           const progMatches =
             cleanCompare(canonicalProg, prog) ||
             cleanCompare(progName, prog) ||
@@ -807,34 +812,20 @@ export default function MonthlyReportCard({
         }
       }
 
-      if (cttbData && Object.keys(cttbData).length > 0) {
-        const empKey = Object.keys(cttbData).find((k) => cleanCompare(k, emp));
-        if (empKey && cttbData[empKey]) {
-          const progKey = Object.keys(cttbData[empKey]).find((p) => cleanCompare(p, prog) || matchProgramName(p, prog));
-          if (progKey && cttbData[empKey][progKey]) {
-            const item = cttbData[empKey][progKey];
-            const tg = Math.max(0, item.khThamGia || 0);
-            return {
-              thamGia: tg,
-              dat: Math.min(tg, Math.max(0, item.khDat || 0)),
-              khongBoAnh: Math.min(tg, Math.max(0, item.khKhongBoAnh || 0)),
-            };
-          }
+      if (!hasSheetData) {
+        const mockProgKey = Object.keys(mockCttbEmployeeDetails).find((p) => cleanCompare(p, prog) || matchProgramName(p, prog)) || prog;
+        const mockEmpKey = mockCttbEmployeeDetails[mockProgKey]
+          ? Object.keys(mockCttbEmployeeDetails[mockProgKey]).find((e) => cleanCompare(e, emp))
+          : undefined;
+        const mockProgDetails = mockEmpKey ? mockCttbEmployeeDetails[mockProgKey][mockEmpKey] : undefined;
+        if (mockProgDetails) {
+          const tg = Math.max(0, mockProgDetails.khThamGia || 0);
+          return {
+            thamGia: tg,
+            dat: Math.min(tg, Math.max(0, mockProgDetails.khDat || 0)),
+            khongBoAnh: Math.min(tg, Math.max(0, mockProgDetails.khKhongBoAnh || 0)),
+          };
         }
-      }
-
-      const mockProgKey = Object.keys(mockCttbEmployeeDetails).find((p) => cleanCompare(p, prog) || matchProgramName(p, prog)) || prog;
-      const mockEmpKey = mockCttbEmployeeDetails[mockProgKey]
-        ? Object.keys(mockCttbEmployeeDetails[mockProgKey]).find((e) => cleanCompare(e, emp))
-        : undefined;
-      const mockProgDetails = mockEmpKey ? mockCttbEmployeeDetails[mockProgKey][mockEmpKey] : undefined;
-      if (mockProgDetails) {
-        const tg = Math.max(0, mockProgDetails.khThamGia || 0);
-        return {
-          thamGia: tg,
-          dat: Math.min(tg, Math.max(0, mockProgDetails.khDat || 0)),
-          khongBoAnh: Math.min(tg, Math.max(0, mockProgDetails.khKhongBoAnh || 0)),
-        };
       }
 
       return { thamGia: 0, dat: 0, khongBoAnh: 0 };
@@ -920,40 +911,16 @@ export default function MonthlyReportCard({
 
   // --- ATTENDANCE ---
   const attendanceCycleDates = useMemo(() => {
-    let year: number;
-    let monthIndex: number;
-
-    if (selectedCycle) {
-      const parts = selectedCycle.split('-');
-      year = parseInt(parts[0], 10);
-      monthIndex = parseInt(parts[1], 10);
-    } else {
-      const now = new Date();
-      const currentActiveMonth = now.getDate() >= 21 ? (now.getMonth() === 11 ? 0 : now.getMonth() + 1) : now.getMonth();
-      const currentActiveYear = now.getDate() >= 21 && now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear();
-      year = currentActiveYear;
-      monthIndex = currentActiveMonth;
-    }
-
-    const prevMonthIndex = monthIndex === 0 ? 11 : monthIndex - 1;
-    const prevYear = monthIndex === 0 ? year - 1 : year;
-
-    const cycleStartDate = new Date(prevYear, prevMonthIndex, 21);
-    const cycleEndDate = new Date(year, monthIndex, 20);
-
-    const dates: Date[] = [];
-    const tempDateForCycle = new Date(cycleStartDate);
-    while (tempDateForCycle <= cycleEndDate) {
-      dates.push(new Date(tempDateForCycle));
-      tempDateForCycle.setDate(tempDateForCycle.getDate() + 1);
-    }
-
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const startStr = `${cycleStartDate.getFullYear()}-${pad(cycleStartDate.getMonth() + 1)}-${pad(cycleStartDate.getDate())}`;
-    const endStr = `${cycleEndDate.getFullYear()}-${pad(cycleEndDate.getMonth() + 1)}-${pad(cycleEndDate.getDate())}`;
-
-    return { startDate: cycleStartDate, endDate: cycleEndDate, startStr, endStr, year, monthIndex, dates };
-  }, [selectedCycle]);
+    return {
+      startDate: cycleResolution.startDateObj,
+      endDate: cycleResolution.endDateObj,
+      startStr: cycleResolution.option.startDate,
+      endStr: cycleResolution.option.endDate,
+      year: cycleResolution.option.year,
+      monthIndex: cycleResolution.option.month,
+      dates: cycleResolution.dates,
+    };
+  }, [cycleResolution]);
 
   const parsedDates = attendanceCycleDates.dates;
 
@@ -1075,44 +1042,11 @@ export default function MonthlyReportCard({
   };
 
   const attendanceSummaries = useMemo(() => {
-    const getColKeyForDay = (day: number): string => {
-      if (day >= 1 && day <= 25) {
-        return String.fromCharCode(65 + day);
-      } else if (day >= 26 && day <= 34) {
-        return 'A' + String.fromCharCode(65 + (day - 26));
-      }
-      return '';
-    };
-
     const cleanStr = (val: any): string => {
       if (val === null || val === undefined) return '';
       const s = String(val).trim();
       if (s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') return '';
       return s;
-    };
-
-    const getDayStatusValueFromRow = (row: any, d: number): string => {
-      if (!row) return '';
-      const letter = getColKeyForDay(d);
-      if (letter && row[letter] !== undefined && row[letter] !== null) {
-        const v = cleanStr(row[letter]);
-        if (v) return v;
-      }
-      const lowerLetter = letter.toLowerCase();
-      if (lowerLetter && row[lowerLetter] !== undefined && row[lowerLetter] !== null) {
-        const v = cleanStr(row[lowerLetter]);
-        if (v) return v;
-      }
-
-      const padded = d < 10 ? `0${d}` : `${d}`;
-      const keysToTry = [`Ngày ${d}`, `Ngày ${padded}`, `ngay ${d}`, `ngay ${padded}`, `${d}`, padded];
-      for (const k of keysToTry) {
-        if (row[k] !== undefined && row[k] !== null) {
-          const v = cleanStr(row[k]);
-          if (v) return v;
-        }
-      }
-      return '';
     };
 
     const getEmployeeNameFromSheetRow = (row: any): string => {
@@ -1206,6 +1140,8 @@ export default function MonthlyReportCard({
 
     if (targetEmpNames.length === 0) return [];
 
+    const headerLabels: string[] = (chamCongListData as any)?.headerLabels || [];
+
     return targetEmpNames.map(empName => {
       let ontime = 0;
       let late = 0;
@@ -1213,8 +1149,8 @@ export default function MonthlyReportCard({
       let skipDaysCount = 0;
       let totalSkipPoints = 0;
 
-      // Extract attendance map { [day]: statusString }
-      let attendanceMap: { [day: number]: string } = {};
+      // Extract attendance map keyed by exact calendar date
+      let attendanceMap: { [key: string]: string; [day: number]: string } = {};
 
       if (isCurrentCycle) {
         // Current cycle: sheet data (chamCongListData) is primary
@@ -1224,9 +1160,7 @@ export default function MonthlyReportCard({
         });
 
         if (chamCongRow) {
-          for (let d = 1; d <= 31; d++) {
-            attendanceMap[d] = getDayStatusValueFromRow(chamCongRow, d);
-          }
+          attendanceMap = buildCycleAttendanceMapFromSheetRow(chamCongRow, parsedDates, headerLabels);
         } else {
           // Fallback to history if employee not found in current sheet
           const histRecord = (historyList || [])
@@ -1251,9 +1185,7 @@ export default function MonthlyReportCard({
             return cleanEmployeeName(nameInRow).toLowerCase() === cleanEmployeeName(empName).toLowerCase();
           });
           if (chamCongRow) {
-            for (let d = 1; d <= 31; d++) {
-              attendanceMap[d] = getDayStatusValueFromRow(chamCongRow, d);
-            }
+            attendanceMap = buildCycleAttendanceMapFromSheetRow(chamCongRow, parsedDates, headerLabels);
           }
         }
       }
@@ -1264,7 +1196,7 @@ export default function MonthlyReportCard({
         if (isSunday) return;
 
         const d = dateObj.getDate();
-        const rawCell = attendanceMap[d] || '';
+        const rawCell = resolveAttendanceMapValueForDate(attendanceMap, dateObj, parsedDates);
         const parsed = parseStatusCell(rawCell, d, empName, dateObj);
 
         if (parsed.type === 'ontime') ontime++;
@@ -1493,7 +1425,7 @@ export default function MonthlyReportCard({
           <div className="flex items-center justify-between border-b border-slate-100 pb-2 mb-3">
             <div className="flex items-center gap-1.5 text-emerald-800 font-black text-xs sm:text-sm uppercase tracking-wider">
               <Clock className="w-4 h-4 text-emerald-600" />
-              <span>1. CHẤM CÔNG & ĐIỂM BÁN</span>
+              <span>1. Chấm Công & Điểm Bán</span>
             </div>
             <span className="text-[10.5px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
               Chu kỳ: {attendanceCycleDates.dates[0] ? `${attendanceCycleDates.dates[0].getDate()}/${attendanceCycleDates.dates[0].getMonth() + 1} - ${attendanceCycleDates.dates[attendanceCycleDates.dates.length - 1].getDate()}/${attendanceCycleDates.dates[attendanceCycleDates.dates.length - 1].getMonth() + 1}/${attendanceCycleDates.year}` : ''} ({totalWorkdaysInCycle} ngày)
@@ -1540,9 +1472,9 @@ export default function MonthlyReportCard({
             </div>
           ) : (
             <div className="rounded-lg border border-slate-200 overflow-hidden">
-              <table className="w-full text-left border-collapse text-xs table-fixed">
+              <table className="app-data-table w-full text-left border-collapse text-xs table-fixed">
                 <thead>
-                  <tr className="bg-slate-50 text-slate-700 font-black uppercase tracking-wider border-b border-slate-200 text-[10px] sm:text-[11px]">
+                  <tr className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-xs md:text-[13px]">
                     <th className="py-2 px-1 text-center w-[7%]">STT</th>
                     <th className="py-2 px-2 text-left w-[27%]">Tên Nhân Viên</th>
                     <th className="py-2 px-1 text-center w-[12%]">Đúng giờ</th>
@@ -1552,7 +1484,7 @@ export default function MonthlyReportCard({
                     <th className="py-2 px-1 text-center w-[15%]">Ngày bỏ điểm</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-800">
+                <tbody className="divide-y divide-slate-100 text-slate-800 text-[11px] md:text-xs">
                   {attendanceSummaries.map((emp, idx) => (
                     <tr key={emp.name} className="hover:bg-slate-50/50">
                       <td className="py-2 px-1 text-center font-bold font-mono text-slate-400">{(idx + 1).toString().padStart(2, '0')}</td>
@@ -1581,12 +1513,12 @@ export default function MonthlyReportCard({
           <div className="flex items-center justify-between border-b border-rose-100 pb-2 mb-3">
             <div className="flex items-center gap-1.5 text-rose-800 font-black text-xs sm:text-sm uppercase tracking-wider">
               <ShieldAlert className="w-4 h-4 text-rose-600" />
-              <span>DỊCH VỤ THỊ TRƯỜNG - LỖI VI PHẠM TRONG CHU KỲ</span>
+              <span>Dịch Vụ Thị Trường - Lỗi Vi Phạm Trong Chu Kỳ</span>
             </div>
             <div className="flex items-center gap-2">
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-rose-100 text-rose-800 border border-rose-300">
                 <XCircle className="w-3.5 h-3.5 text-rose-600" />
-                CHƯA ĐẠT CHUẨN
+                Chưa Đạt Chuẩn
               </span>
             </div>
           </div>
@@ -1670,7 +1602,7 @@ export default function MonthlyReportCard({
           <div className="flex items-center justify-between border-b border-rose-100 pb-2 mb-3">
             <div className="flex items-center gap-1.5 text-rose-800 font-black text-xs sm:text-sm uppercase tracking-wider">
               <ShieldAlert className="w-4 h-4 text-rose-600" />
-              <span>DỊCH VỤ THỊ TRƯỜNG - CÁC LỖI KHÔNG ĐẠT TRONG CHU KỲ</span>
+              <span>Dịch Vụ Thị Trường - Các Lỗi Không Đạt Trong Chu Kỳ</span>
             </div>
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-rose-100 text-rose-800 border border-rose-300">
               <XCircle className="w-3.5 h-3.5 text-rose-600" />
@@ -1679,17 +1611,17 @@ export default function MonthlyReportCard({
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="app-data-table w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="bg-rose-50 text-rose-900 font-bold border-b border-rose-200">
-                  <th className="py-2 px-2.5">Nhân viên</th>
+                <tr className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-xs md:text-[13px]">
+                  <th className="py-2 px-2.5">Nhân Viên</th>
                   <th className="py-2 px-2 text-center">Ngày</th>
                   <th className="py-2 px-2 text-center">Lỗi / Tổng lượt</th>
                   <th className="py-2 px-2.5">Lỗi tiêu chí</th>
                   <th className="py-2 px-2">Ghi chú</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 text-[11px] md:text-xs">
                 {allEmployeesMarketViolations.map((v: any, vIdx: number) => (
                   <tr key={v.id || vIdx} className="hover:bg-rose-50/40">
                     <td className="py-2 px-2.5 font-bold text-slate-900">{v.nhanVien}</td>
@@ -1715,7 +1647,7 @@ export default function MonthlyReportCard({
       <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
         <h3 className="text-xs sm:text-sm font-black text-emerald-800 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-100 pb-2 mb-3">
           <TrendingUp className="w-4 h-4 text-emerald-600" />
-          <span>2. THỰC HIỆN CHỈ TIÊU DOANH SỐ</span>
+          <span>2. Thực Hiện Chỉ Tiêu Doanh Số</span>
         </h3>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
           <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 flex flex-col justify-between">
@@ -1727,7 +1659,7 @@ export default function MonthlyReportCard({
             <span className="text-sm sm:text-base font-black text-emerald-700 font-mono mt-0.5 tracking-tight truncate">{formatMoney(Math.round(totalRevenueActual))}</span>
           </div>
           <div className="bg-sky-50/60 p-2.5 rounded-xl border border-sky-200 flex flex-col justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-sky-800 block truncate">% Hoàn thành</span>
+            <span className="text-[10px] font-black uppercase tracking-wider text-sky-800 block truncate">Hoàn Thành</span>
             <span className={`text-sm sm:text-base font-black font-mono mt-0.5 truncate ${revenueCompletionRate >= 100 ? 'text-emerald-600' : 'text-amber-600'}`}>
               {Math.round(revenueCompletionRate)}%
             </span>
@@ -1750,36 +1682,36 @@ export default function MonthlyReportCard({
       <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-col gap-4">
         <h3 className="text-xs sm:text-sm font-black text-emerald-800 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-100 pb-2">
           <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-          <span>3. SỐ BÁN: CHỈ TIÊU NGÀNH HÀNG & CÁC NHÓM SẢN PHẨM</span>
+          <span>3. Số Bán: Chỉ Tiêu Ngành Hàng & Các Nhóm Sản Phẩm</span>
         </h3>
 
         {/* 3.1 Chỉ tiêu ngành hàng */}
         <div>
           <h4 className="text-[11px] font-black text-slate-700 uppercase tracking-wider mb-2">
-            3.1 TIẾN ĐỘ THEO TỪNG NGÀNH HÀNG
+            3.1 Tiến Độ Theo Từng Ngành Hàng
           </h4>
           <div className="rounded-lg border border-slate-200 overflow-hidden">
-            <table className="w-full text-left border-collapse text-xs table-fixed">
+            <table className="app-data-table w-full text-left border-collapse text-xs table-fixed">
               <thead>
-                <tr className="bg-slate-50 text-slate-700 font-black uppercase tracking-wider border-b border-slate-200 text-[10px] sm:text-[11px]">
+                <tr className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-xs md:text-[13px]">
                   <th className="py-2 px-1.5 w-[38%]">Ngành Hàng</th>
                   <th className="py-2 px-1 text-right w-[20%]">Chỉ Tiêu</th>
-                  <th className="py-2 px-1 text-right text-emerald-700 w-[20%]">Số Bán</th>
-                  <th className="py-2 px-1 text-center w-[22%]">% Đạt</th>
+                  <th className="py-2 px-1 text-right w-[20%]">Số Bán</th>
+                  <th className="py-2 px-1 text-center w-[22%]">Hoàn Thành</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-800">
+              <tbody className="divide-y divide-slate-100 text-slate-800 text-[11px] md:text-xs">
                 {sectorPerformanceRows.map((row) => (
                   <tr key={row.category} className="hover:bg-slate-50/50">
                     <td className="py-2 px-1.5 font-black text-emerald-900 whitespace-nowrap overflow-visible">
-                      <span className="inline-block tracking-tight text-[11px] sm:text-xs">
+                      <span className="inline-block tracking-tight text-[11px] md:text-xs">
                         {row.category}
                       </span>
                     </td>
-                    <td className="py-2 px-1 text-right font-mono font-bold text-slate-700 text-[11px] sm:text-xs">
+                    <td className="py-2 px-1 text-right font-mono font-bold text-slate-700 text-[11px] md:text-xs">
                       {formatNumber(row.target)}
                     </td>
-                    <td className="py-2 px-1 text-right font-mono font-black text-emerald-600 text-[11px] sm:text-xs">
+                    <td className="py-2 px-1 text-right font-mono font-black text-emerald-600 text-[11px] md:text-xs">
                       {formatNumber(row.actual)}
                     </td>
                     <td className="py-2 px-1 text-center">
@@ -1797,21 +1729,21 @@ export default function MonthlyReportCard({
         {/* 3.2 Chi tiết các nhóm sản phẩm */}
         <div>
           <h4 className="text-[11px] font-black text-slate-700 uppercase tracking-wider mb-2">
-            3.2 CHI TIẾT CÁC NHÓM SẢN PHẨM
+            3.2 Chi Tiết Các Nhóm Sản Phẩm
           </h4>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-stretch">
             {/* CLF Column */}
             <div className="bg-emerald-50/20 p-2.5 rounded-xl border border-emerald-100 flex flex-col justify-start">
               <h5 className="text-[11px] font-black text-emerald-800 uppercase tracking-wider pb-1 border-b border-emerald-100 mb-2">
-                NGÀNH HÀNG CLF
+                Ngành Hàng CLF
               </h5>
-              <table className="w-full text-left border-collapse text-xs table-fixed">
+              <table className="app-data-table w-full text-left border-collapse text-xs table-fixed">
                 <thead>
-                  <tr className="bg-emerald-100/60 text-emerald-900 font-black text-[9.5px] uppercase tracking-wider border-b border-emerald-200/80">
-                    <th className="py-1 px-1 w-[40%] truncate">Sản Phẩm</th>
-                    <th className="py-1 px-1 text-right w-[20%]">Chỉ Tiêu</th>
-                    <th className="py-1 px-1 text-right text-emerald-800 w-[20%]">Số Bán</th>
-                    <th className="py-1 px-1 text-center w-[20%]">% Đạt</th>
+                  <tr className="bg-slate-50 text-slate-700 font-bold text-[11px] border-b border-slate-200">
+                    <th className="py-1.5 px-1 w-[40%] truncate">Sản Phẩm</th>
+                    <th className="py-1.5 px-1 text-right w-[20%]">Chỉ Tiêu</th>
+                    <th className="py-1.5 px-1 text-right w-[20%]">Số Bán</th>
+                    <th className="py-1.5 px-1 text-center w-[20%]">Hoàn Thành</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -1822,22 +1754,22 @@ export default function MonthlyReportCard({
                       <tr
                         key={item.label}
                         className={item.isTotal
-                          ? 'bg-emerald-100/75 border-y border-emerald-200/80 font-black'
+                          ? 'app-table-total bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900'
                           : 'hover:bg-emerald-50/40'}
                       >
                         <td
-                          className={`py-1 px-1 truncate text-[10.5px] ${item.isTotal ? 'font-black text-emerald-950' : 'font-bold text-slate-800'}`}
+                          className={`py-1.5 px-1 truncate ${item.isTotal ? 'text-[11px] font-bold text-slate-900' : 'text-[10px] font-bold text-slate-800'}`}
                           title={item.label}
                         >
                           {item.label}
                         </td>
-                        <td className={`py-1 px-1 text-right font-mono text-[10px] ${item.isTotal ? 'font-black text-slate-900' : 'font-bold text-slate-700'}`}>
+                        <td className={`py-1.5 px-1 text-right font-mono ${item.isTotal ? 'text-[11px] font-bold text-slate-900' : 'text-[10px] font-bold text-slate-700'}`}>
                           {formatNumber(item.target)}
                         </td>
-                        <td className={`py-1 px-1 text-right font-mono font-black text-[10px] ${item.isTotal ? 'text-emerald-800' : 'text-emerald-700'}`}>
+                        <td className={`py-1.5 px-1 text-right font-mono font-bold ${item.isTotal ? 'text-[11px] text-emerald-700' : 'text-[10px] text-emerald-700'}`}>
                           {formatNumber(item.actual)}
                         </td>
-                        <td className="py-1 px-1 text-center font-mono font-black text-[9.5px]">
+                        <td className={`py-1.5 px-1 text-center font-mono font-bold ${item.isTotal ? 'text-[11px]' : 'text-[9.5px]'}`}>
                           <span className={isMet ? 'text-emerald-700' : 'text-amber-700'}>
                             {formatPercentage(rate)}
                           </span>
@@ -1852,15 +1784,15 @@ export default function MonthlyReportCard({
             {/* MCC Column */}
             <div className="bg-sky-50/20 p-2.5 rounded-xl border border-sky-100 flex flex-col justify-start">
               <h5 className="text-[11px] font-black text-sky-800 uppercase tracking-wider pb-1 border-b border-sky-100 mb-2">
-                NGÀNH HÀNG MCC
+                Ngành Hàng MCC
               </h5>
-              <table className="w-full text-left border-collapse text-xs table-fixed">
+              <table className="app-data-table w-full text-left border-collapse text-xs table-fixed">
                 <thead>
-                  <tr className="bg-sky-100/60 text-sky-900 font-black text-[9.5px] uppercase tracking-wider border-b border-sky-200/80">
-                    <th className="py-1 px-1 w-[40%] truncate">Sản Phẩm</th>
-                    <th className="py-1 px-1 text-right w-[20%]">Chỉ Tiêu</th>
-                    <th className="py-1 px-1 text-right text-sky-800 w-[20%]">Số Bán</th>
-                    <th className="py-1 px-1 text-center w-[20%]">% Đạt</th>
+                  <tr className="bg-slate-50 text-slate-700 font-bold text-[11px] border-b border-slate-200">
+                    <th className="py-1.5 px-1 w-[40%] truncate">Sản Phẩm</th>
+                    <th className="py-1.5 px-1 text-right w-[20%]">Chỉ Tiêu</th>
+                    <th className="py-1.5 px-1 text-right w-[20%]">Số Bán</th>
+                    <th className="py-1.5 px-1 text-center w-[20%]">Hoàn Thành</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -1869,7 +1801,7 @@ export default function MonthlyReportCard({
                     const isMet = rate >= 100;
                     return (
                       <tr key={item.label} className="hover:bg-sky-50/40">
-                        <td className="py-1 px-1 font-bold text-slate-800 truncate text-[10.5px]" title={item.label}>
+                        <td className="py-1 px-1 font-bold text-slate-800 truncate text-[10px]" title={item.label}>
                           {item.label}
                         </td>
                         <td className="py-1 px-1 text-right font-mono font-bold text-slate-700 text-[10px]">
@@ -1893,15 +1825,15 @@ export default function MonthlyReportCard({
             {/* NDFC Column */}
             <div className="bg-amber-50/20 p-2.5 rounded-xl border border-amber-100 flex flex-col justify-start">
               <h5 className="text-[11px] font-black text-amber-800 uppercase tracking-wider pb-1 border-b border-amber-100 mb-2">
-                NGÀNH HÀNG NDFC
+                Ngành Hàng NDFC
               </h5>
-              <table className="w-full text-left border-collapse text-xs table-fixed">
+              <table className="app-data-table w-full text-left border-collapse text-xs table-fixed">
                 <thead>
-                  <tr className="bg-amber-100/60 text-amber-900 font-black text-[9.5px] uppercase tracking-wider border-b border-amber-200/80">
-                    <th className="py-1 px-1 w-[40%] truncate">Sản Phẩm</th>
-                    <th className="py-1 px-1 text-right w-[20%]">Chỉ Tiêu</th>
-                    <th className="py-1 px-1 text-right text-amber-800 w-[20%]">Số Bán</th>
-                    <th className="py-1 px-1 text-center w-[20%]">% Đạt</th>
+                  <tr className="bg-slate-50 text-slate-700 font-bold text-[11px] border-b border-slate-200">
+                    <th className="py-1.5 px-1 w-[40%] truncate">Sản Phẩm</th>
+                    <th className="py-1.5 px-1 text-right w-[20%]">Chỉ Tiêu</th>
+                    <th className="py-1.5 px-1 text-right w-[20%]">Số Bán</th>
+                    <th className="py-1.5 px-1 text-center w-[20%]">Hoàn Thành</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -1910,7 +1842,7 @@ export default function MonthlyReportCard({
                     const isMet = rate >= 100;
                     return (
                       <tr key={item.label} className="hover:bg-amber-50/40">
-                        <td className="py-1 px-1 font-bold text-slate-800 truncate text-[10.5px]" title={item.label}>
+                        <td className="py-1 px-1 font-bold text-slate-800 truncate text-[10px]" title={item.label}>
                           {item.label}
                         </td>
                         <td className="py-1 px-1 text-right font-mono font-bold text-slate-700 text-[10px]">
@@ -1938,20 +1870,20 @@ export default function MonthlyReportCard({
       <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
         <h3 className="text-xs sm:text-sm font-black text-emerald-800 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-100 pb-2 mb-3">
           <Target className="w-4 h-4 text-emerald-600" />
-          <span>4. TIẾN ĐỘ KÍCH HOẠT KHÁCH HÀNG</span>
+          <span>4. Tiến Độ Kích Hoạt Khách Hàng</span>
         </h3>
 
         <div className="rounded-lg border border-slate-200 overflow-hidden">
-          <table className="w-full text-left border-collapse text-xs table-fixed">
+          <table className="app-data-table w-full text-left border-collapse text-xs table-fixed">
             <thead>
-              <tr className="bg-slate-50 text-slate-700 font-black uppercase tracking-wider border-b border-slate-200 text-[10px] sm:text-[11px]">
+              <tr className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-xs md:text-[13px]">
                 <th className="py-2 px-2.5 w-[37%]">Hạng Mục Kích Hoạt</th>
                 <th className="py-2 px-2 text-right w-[21%]">Chỉ Tiêu (KH)</th>
-                <th className="py-2 px-2 text-right text-emerald-700 w-[21%]">Số Đạt (KH)</th>
-                <th className="py-2 px-2 text-center w-[21%]">% Hoàn Thành</th>
+                <th className="py-2 px-2 text-right w-[21%]">Số Đạt (KH)</th>
+                <th className="py-2 px-2 text-center w-[21%]">Hoàn Thành</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-800">
+            <tbody className="divide-y divide-slate-100 text-slate-800 text-[11px] md:text-xs">
               {activationPerformanceRows.map((row) => (
                 <tr key={row.name} className="hover:bg-slate-50/50">
                   <td className="py-2 px-2.5 font-black text-emerald-900 truncate">{row.name}</td>
@@ -2010,7 +1942,7 @@ export default function MonthlyReportCard({
             </span>
           </div>
           <div className="bg-sky-50/60 p-2.5 rounded-xl border border-sky-200 flex flex-col justify-between">
-            <span className="text-[10px] font-black uppercase tracking-wider text-sky-800 block truncate">% Đạt CTTB</span>
+            <span className="text-[10px] font-black uppercase tracking-wider text-sky-800 block truncate">Hoàn Thành</span>
             <span className={`text-sm sm:text-base font-black font-mono mt-0.5 ${cttbSummary.rate >= 100 ? 'text-emerald-600' : 'text-amber-600'}`}>
               {formatPercentage(cttbSummary.rate)}
             </span>
@@ -2020,17 +1952,17 @@ export default function MonthlyReportCard({
         {/* Individual Employee View: Detailed table per CTTB program */}
         {!isAllSelected ? (
           <div className="rounded-lg border border-slate-200 overflow-hidden">
-            <table className="w-full text-left border-collapse text-xs table-fixed">
+            <table className="app-data-table w-full text-left border-collapse text-xs table-fixed">
               <thead>
-                <tr className="bg-slate-50 text-slate-700 font-black uppercase tracking-wider border-b border-slate-200 text-[10px] sm:text-[11px]">
+                <tr className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-xs md:text-[13px]">
                   <th className="py-2 px-2.5 w-[38%]">Chương Trình Trưng Bày</th>
                   <th className="py-2 px-1.5 text-right w-[15%]">Tham Gia</th>
-                  <th className="py-2 px-1.5 text-right text-emerald-700 w-[15%]">KH Đạt</th>
-                  <th className="py-2 px-1.5 text-right text-rose-700 w-[15%]">Thiếu Ảnh</th>
-                  <th className="py-2 px-1.5 text-center w-[17%]">% Đạt</th>
+                  <th className="py-2 px-1.5 text-right w-[15%]">KH Đạt</th>
+                  <th className="py-2 px-1.5 text-right w-[15%]">Thiếu Ảnh</th>
+                  <th className="py-2 px-1.5 text-center w-[17%]">Hoàn Thành</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-800">
+              <tbody className="divide-y divide-slate-100 text-slate-800 text-[11px] md:text-xs">
                 {cttbSummary.programs.map((prog) => {
                   const isTuNhien = prog.name.toLowerCase().includes('tự nhiên');
                   return (
@@ -2071,12 +2003,12 @@ export default function MonthlyReportCard({
                 })}
               </tbody>
               <tfoot>
-                <tr className="bg-emerald-50/80 text-slate-900 font-black border-t border-emerald-200">
-                  <td className="py-2 px-2.5 uppercase text-[10.5px] text-emerald-950">Tổng CTTB (trừ TBTN)</td>
-                  <td className="py-2 px-1.5 text-right font-mono text-slate-800">{formatNumber(cttbSummary.totalThamGia)}</td>
-                  <td className="py-2 px-1.5 text-right font-mono text-emerald-700">{formatNumber(cttbSummary.totalDat)}</td>
-                  <td className="py-2 px-1.5 text-right font-mono text-rose-700">{formatNumber(cttbSummary.totalKhongBoAnh)}</td>
-                  <td className="py-2 px-1.5 text-center font-mono text-emerald-800">{formatPercentage(cttbSummary.rate)}</td>
+                <tr className="bg-slate-100 text-slate-900 font-bold border-t-2 border-slate-300 text-xs md:text-[13px]">
+                  <td className="py-2.5 px-2.5 text-slate-900">Tổng CTTB (trừ TBTN)</td>
+                  <td className="py-2.5 px-1.5 text-right font-mono text-slate-900">{formatNumber(cttbSummary.totalThamGia)}</td>
+                  <td className="py-2.5 px-1.5 text-right font-mono text-emerald-700">{formatNumber(cttbSummary.totalDat)}</td>
+                  <td className="py-2.5 px-1.5 text-right font-mono text-rose-600">{formatNumber(cttbSummary.totalKhongBoAnh)}</td>
+                  <td className="py-2.5 px-1.5 text-center font-mono text-emerald-700">{formatPercentage(cttbSummary.rate)}</td>
                 </tr>
               </tfoot>
             </table>
@@ -2084,9 +2016,9 @@ export default function MonthlyReportCard({
         ) : (
           /* Team View ("Tất cả"): Matrix of CTTB performance by each employee */
           <div className="rounded-lg border border-slate-200 overflow-x-auto">
-            <table className="w-full text-left border-collapse text-[10.5px] table-fixed">
+            <table className="app-data-table w-full text-left border-collapse text-[9.5px] sm:text-[10px] table-fixed">
               <thead>
-                <tr className="bg-slate-50 text-slate-700 font-black uppercase tracking-tight border-b border-slate-200 text-[9px]">
+                <tr className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200 text-[10.5px] sm:text-[11px]">
                   <th className="py-2 px-1.5 w-[138px]">Nhân Viên (Đạt/TG)</th>
                   {cttbReportData.programsList.map((prog) => {
                     const shortLabel =
@@ -2109,8 +2041,8 @@ export default function MonthlyReportCard({
                       </th>
                     );
                   })}
-                  <th className="py-2 px-1 text-center w-[62px] text-emerald-800 bg-emerald-50/70">Tổng CTTB</th>
-                  <th className="py-2 px-1 text-center w-[48px] text-emerald-800 bg-emerald-50/70">% Đạt</th>
+                  <th className="py-2 px-1 text-center w-[62px]">Tổng CTTB</th>
+                  <th className="py-2 px-1 text-center w-[48px]">Hoàn Thành</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -2153,17 +2085,17 @@ export default function MonthlyReportCard({
                 ))}
               </tbody>
               <tfoot>
-                <tr className="bg-emerald-50/80 text-slate-900 font-black border-t border-emerald-200 text-[10px]">
-                  <td className="py-2 px-1.5 uppercase text-emerald-950">Tổng Cộng</td>
+                <tr className="bg-slate-100 text-slate-900 font-bold border-t-2 border-slate-300 text-[10.5px] sm:text-[11px]">
+                  <td className="py-2.5 px-1.5 text-slate-900">Tổng</td>
                   {cttbSummary.programs.map((prog) => (
-                    <td key={prog.name} className="py-2 px-0.5 text-center font-mono text-slate-900 whitespace-nowrap">
+                    <td key={prog.name} className="py-2.5 px-0.5 text-center font-mono text-slate-900 whitespace-nowrap">
                       {prog.thamGia > 0 ? `${prog.dat}/${prog.thamGia}` : '-'}
                     </td>
                   ))}
-                  <td className="py-2 px-1 text-center font-mono text-emerald-800 whitespace-nowrap">
+                  <td className="py-2.5 px-1 text-center font-mono text-emerald-700 whitespace-nowrap">
                     {cttbSummary.totalDat}/{cttbSummary.totalThamGia}
                   </td>
-                  <td className="py-2 px-1 text-center font-mono text-emerald-800 whitespace-nowrap">
+                  <td className="py-2.5 px-1 text-center font-mono text-emerald-700 whitespace-nowrap">
                     {formatPercentage(cttbSummary.rate)}
                   </td>
                 </tr>

@@ -1,23 +1,19 @@
 import React, { useMemo, useState, useEffect } from 'react';
+import { ResponsiveContainer, BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ReferenceLine, LabelList } from 'recharts';
 import {
-  TrendingUp,
-  Zap,
-  Layers,
   CheckCircle2,
   AlertTriangle,
-  Camera,
-  PackageCheck,
   Store,
   ChevronRight,
   ChevronDown,
   ChevronUp,
-  Award,
   Trophy,
   Calendar,
   Clock
 } from 'lucide-react';
 import { EmployeeTargetRow, SoBanRaw, SheetDataState, TuNhienRecord, CompetitionProgramConfig, ThiDuaBlock } from '../types';
 import KPICards from './KPICards';
+import { formatPercent } from '../utils/formatters';
 import {
   sortAndFormatEmployeeNames,
   cleanEmployeeName,
@@ -25,13 +21,19 @@ import {
   fetchThiDuaSheetData,
   parseThiDuaBlocks,
   generateMockThiDuaData,
+  matchCttbProgram,
 } from '../utils/sheetParser';
-import { matchProgramName, mockCttbEmployeeDetails, DEFAULT_TU_NHIEN_RECORDS, normalizeNameCompare } from './CttbProgress';
+import { matchProgramName, mockCttbEmployeeDetails, DEFAULT_TU_NHIEN_RECORDS, normalizeNameCompare, getProgramCategory } from './CttbProgress';
 import {
   subscribeCompetitionPrograms,
   getLocalCompetitionProgramsSnapshot,
 } from '../utils/competitionService';
 import { buildProgramSpecs, computeThiDuaEmployeeSummary } from '../utils/thiDuaSummary';
+import { getCycleMetrics } from '../utils/cycleHelper';
+import WebHomeDashboard from './WebHomeDashboard';
+import { useAppTheme } from '../theme/themeConfig';
+import { TetCardAccent, TetImageHeader } from './TetThemeAssets';
+
 
 const FMCG_SECTORS = ['CLF', 'VFM', 'MCC', 'NDFC', 'HPC', 'VP', '584NT', 'VNT', 'DHF'];
 
@@ -163,6 +165,7 @@ interface HomeOverviewProps {
   availableEmployees: string[];
   isEmployeeView: boolean;
   employees: EmployeeTargetRow[];
+  allEmployees?: EmployeeTargetRow[];
   transactions: SoBanRaw[];
   sectorData?: SheetDataState['sectorData'];
   cttbData?: SheetDataState['cttbData'];
@@ -173,6 +176,8 @@ interface HomeOverviewProps {
   profileRole?: string;
   cycleStartDate?: string;
   cycleEndDate?: string;
+  canEditCycle?: boolean;
+  onOpenCycleModal?: () => void;
   sheetId?: string;
   syncKey?: string | number;
   onNavigateToTab: (
@@ -190,6 +195,7 @@ export default function HomeOverview({
   availableEmployees,
   isEmployeeView,
   employees,
+  allEmployees,
   transactions,
   sectorData,
   cttbData,
@@ -200,6 +206,8 @@ export default function HomeOverview({
   profileRole,
   cycleStartDate,
   cycleEndDate,
+  canEditCycle = false,
+  onOpenCycleModal,
   sheetId,
   syncKey,
   onNavigateToTab,
@@ -382,12 +390,42 @@ export default function HomeOverview({
     });
   }, [FMCG_SECTORS, selectedEmployeeName, employees, transactions, sectorData]);
 
-  // Number of sectors reaching 100%
-  const sectorsAchieved100 = useMemo(() => {
-    return sectorRows.filter(s => s.completionRate >= 100).length;
-  }, [sectorRows]);
+  // Calculate current sales cycle time progress (%) and remaining working days (excluding Sundays)
+  const cycleMetrics = useMemo(
+    () => getCycleMetrics(cycleStartDate, cycleEndDate),
+    [cycleStartDate, cycleEndDate]
+  );
+
+  const cycleProgress = useMemo(
+    () => ({
+      totalDays: cycleMetrics.totalDays,
+      currentDayNum: cycleMetrics.currentDayNum,
+      percentage: cycleMetrics.percentage,
+    }),
+    [cycleMetrics]
+  );
+
+  const cyclePercentage = cycleMetrics.percentage;
+  const remainingWorkDays = Math.max(1, cycleMetrics.remainingWorkDays);
+
+  // Number of sectors keeping pace with current cycle time progress
+  const sectorsOnPace = useMemo(() => {
+    return sectorRows.filter(s => s.target > 0 && s.completionRate >= cyclePercentage).length;
+  }, [sectorRows, cyclePercentage]);
 
   const totalSectorsCount = sectorRows.length;
+
+  const { isTetTheme } = useAppTheme();
+
+  const mobileSectorChartData = useMemo(() => sectorRows.map((s) => ({
+    ...s,
+    completionRate: Number(s.completionRate.toFixed(1)),
+    fill: s.target > 0 && s.completionRate >= cyclePercentage
+      ? (isTetTheme ? '#078D68' : '#059669')
+      : s.target > 0 && s.completionRate >= cyclePercentage * 0.75
+        ? '#f59e0b'
+        : (isTetTheme ? '#C93636' : '#e11d48'),
+  })), [sectorRows, cyclePercentage, isTetTheme]);
 
   // Top 3 slowest sectors (completion rate lowest)
   const top3SlowSectors = useMemo(() => {
@@ -459,6 +497,54 @@ export default function HomeOverview({
   const rawTrungBayList = (trungBayListData && trungBayListData.length > 0) ? trungBayListData : [];
 
   const cttbSummary = useMemo(() => {
+    // 1. Primary Source of Truth: cttbData parsed from Sheet "Tổng Hợp TB" (with Danh Sách Trưng Bày fallback merged in sheetParser)
+    if (cttbData && Object.keys(cttbData).length > 0) {
+      let countTotal = 0;
+      let countDat = 0;
+      let countThieuAnh = 0;
+
+      const targetNorm = selectedEmployeeName !== 'Tất cả' ? normalizeNameCompare(selectedEmployeeName) : '';
+      const entries = Object.entries(cttbData).filter(([empName]) => {
+        if (!empName) return false;
+        const empNorm = empName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        if (empNorm.includes('total') || empNorm.startsWith('tong') || empNorm.includes('nhan vien') || empNorm.includes('ten nv')) {
+          return false;
+        }
+        if (selectedEmployeeName !== 'Tất cả') {
+          return normalizeNameCompare(empName) === targetNorm || cleanNameCompare(empName, selectedEmployeeName);
+        }
+        return true;
+      });
+
+      entries.forEach(([, progMap]) => {
+        if (!progMap) return;
+        const seenCanonicalProgs = new Set<string>();
+        Object.entries(progMap).forEach(([progName, stats]) => {
+          if (!progName || !stats) return;
+          const lowerP = progName.toLowerCase();
+          if (cleanNameCompare(progName, 'Trưng Bày Tự Nhiên') || lowerP.includes('tự nhiên') || lowerP.includes('tu nhien')) {
+            return;
+          }
+          const canonicalProg = getProgramCategory(progName) || progName.trim().toLowerCase();
+          if (seenCanonicalProgs.has(canonicalProg)) return;
+          seenCanonicalProgs.add(canonicalProg);
+
+          countTotal += Math.max(0, stats.khThamGia || 0);
+          countDat += Math.max(0, stats.khDat || 0);
+          countThieuAnh += Math.max(0, stats.khKhongBoAnh || 0);
+        });
+      });
+
+      const rate = countTotal > 0 ? (countDat / countTotal) * 100 : 0;
+      return {
+        totalParticipants: countTotal,
+        totalAchieved: countDat,
+        totalNoPhotos: countThieuAnh,
+        rate
+      };
+    }
+
+    // 2. Secondary fallback: Danh Sách Trưng Bày rows (rawTrungBayList)
     if (rawTrungBayList && rawTrungBayList.length > 0) {
       let countTotal = 0;
       let countDat = 0;
@@ -476,15 +562,19 @@ export default function HomeOverview({
           }
         }
 
+        const valE = (
+          getRowKeyValue(row, ['ma cttb', 'mã cttb', 'code', 'e']) || row['E'] || row['e'] || ''
+        ).toString().trim();
         const valF = (
           getRowKeyValue(row, ['ten cttb', 'cttb', 'chuong trinh', 'ten chuong trinh', 'program']) || row['F'] || row['f'] || ''
         ).toString().trim();
-        const lowerF = valF.toLowerCase();
-        if (!valF || lowerF === 'tên cttb' || lowerF === 'tên chương trình' || lowerF === 'cttb' || lowerF === 'f') {
+        const resolvedProg = matchCttbProgram(valE, valF) || valF;
+        const lowerF = resolvedProg.toLowerCase();
+        if (!resolvedProg || lowerF === 'tên cttb' || lowerF === 'tên chương trình' || lowerF === 'cttb' || lowerF === 'f') {
           return;
         }
 
-        if (cleanNameCompare(valF, 'Trưng Bày Tự Nhiên') || lowerF.includes('tự nhiên') || lowerF.includes('tu nhien')) {
+        if (cleanNameCompare(resolvedProg, 'Trưng Bày Tự Nhiên') || lowerF.includes('tự nhiên') || lowerF.includes('tu nhien')) {
           return;
         }
 
@@ -523,7 +613,7 @@ export default function HomeOverview({
       };
     }
 
-    // Fallback based on mockCttbEmployeeDetails or cttbData
+    // Fallback based on mockCttbEmployeeDetails
     const basePrograms = ['Thuê Kệ', 'Nước Rửa Chén', 'Giặt Xả', 'TRÀ VINATEA', 'Gạo', 'Nam Dương', 'Mắm 584NT'];
     let fallbackTotal = 0;
     let fallbackAchieved = 0;
@@ -556,7 +646,7 @@ export default function HomeOverview({
       totalNoPhotos: fallbackNoPhoto,
       rate
     };
-  }, [rawTrungBayList, selectedEmployeeName]);
+  }, [cttbData, rawTrungBayList, selectedEmployeeName]);
 
   // -------------------------------------------------------------
   // 3.2 NATURAL DISPLAY / TRƯNG BÀY TỰ NHIÊN METRICS
@@ -582,7 +672,7 @@ export default function HomeOverview({
 
         const finalKhThamGia = Math.max(0, khThamGiaTotal);
         const finalKhDat = Math.max(0, khDatTotal);
-        const finalKhKhongBoAnh = khKhongBoAnhTotal > 0 ? khKhongBoAnhTotal : Math.max(0, finalKhThamGia - finalKhDat);
+        const finalKhKhongBoAnh = Math.max(0, khKhongBoAnhTotal);
         const rate = finalKhThamGia > 0 ? (finalKhDat / finalKhThamGia) * 100 : 0;
 
         return {
@@ -635,7 +725,7 @@ export default function HomeOverview({
         });
         const finalKhThamGia = Math.max(0, khThamGiaTotal);
         const finalKhDat = Math.max(0, khDatTotal);
-        const finalKhKhongBoAnh = khKhongBoAnhTotal > 0 ? khKhongBoAnhTotal : Math.max(0, finalKhThamGia - finalKhDat);
+        const finalKhKhongBoAnh = Math.max(0, khKhongBoAnhTotal);
         const rate = finalKhThamGia > 0 ? (finalKhDat / finalKhThamGia) * 100 : 0;
         return {
           khThamGia: finalKhThamGia,
@@ -670,8 +760,6 @@ export default function HomeOverview({
     };
   }, [tuNhienRecords, cttbData, selectedEmployeeName]);
 
-  // Trạng thái mở rộng danh sách chi tiết các ngành hàng FMCG (mặc định ở trạng thái thu gọn theo yêu cầu)
-  const [showAllSectors, setShowAllSectors] = useState<boolean>(false);
   // Trạng thái mở rộng danh sách tên các CT Thi Đua đang chạy (mặc định thu gọn, mở khi bấm CT Đang Chạy)
   const [showCompetitionList, setShowCompetitionList] = useState<boolean>(false);
 
@@ -751,78 +839,103 @@ export default function HomeOverview({
   }, [thiDuaSummary.employeeSummaryList, selectedEmployeeName]);
 
   return (
-    <div id="trangchu-overview-container" className="space-y-4 sm:space-y-5 animate-fadeIn pb-6 font-sans">
+    <div id="trangchu-overview-container" className="animate-fadeIn pb-6 font-sans">
+      <WebHomeDashboard
+        totalTarget={totalTarget}
+        totalActual={totalActual}
+        selectedEmployeeName={selectedEmployeeName}
+        onSelectEmployee={onSelectEmployee}
+        availableEmployees={availableEmployees}
+        isEmployeeView={isEmployeeView}
+        profileName={profileName}
+        profileRole={profileRole}
+        cycleStartDate={cycleStartDate}
+        cycleEndDate={cycleEndDate}
+        canEditCycle={canEditCycle}
+        onOpenCycleModal={onOpenCycleModal}
+        cycleProgress={cycleProgress}
+        remainingWorkDays={remainingWorkDays}
+        allEmployees={allEmployees || employees}
+        sectorRows={sectorRows}
+        sectorsOnPace={sectorsOnPace}
+        totalSectorsCount={totalSectorsCount}
+        top3SlowSectors={top3SlowSectors}
+        transactions={transactions}
+        activationSummary={activationSummary}
+        t3Percentage={t3Percentage}
+        t4Percentage={t4Percentage}
+        khmPercentage={khmPercentage}
+        khPercentage={khPercentage}
+        showHRC={showHRC}
+        cttbSummary={cttbSummary}
+        tuNhienSummary={tuNhienSummary}
+        thiDuaSummary={thiDuaSummary}
+        selectedEmpThiDua={selectedEmpThiDua}
+        activeCompetitionsCount={activeCompetitions.length}
+        activeCompetitions={activeCompetitions.map((p: any, idx: number) => ({
+          id: String(p.id || idx),
+          title: String(p.shortTitle || p.title || `Chương trình ${idx + 1}`),
+        }))}
+        onNavigateToTab={onNavigateToTab}
+      />
+
+      <div className="lg:hidden space-y-4">
+        <TetImageHeader />
 
       {/* -------------------------------------------------------------
           LỐI TẮT PHÂN HỆ NHANH TRÊN TRANG CHỦ
       ------------------------------------------------------------- */}
       <section
         id="home-quick-shortcuts"
-        className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3 sm:p-4"
+        className={`bg-white rounded-xl border overflow-hidden ${isTetTheme ? 'border-[#D9B66F]/50' : 'border-slate-200'}`}
       >
-        <div className="grid grid-cols-4 items-stretch gap-2 sm:gap-3">
-          {/* 1. Chấm Công */}
+        <div className="grid grid-cols-2 sm:grid-cols-4">
+          {/* 1. Chấm công */}
           <button
             type="button"
             onClick={() => onNavigateToTab('chamcong', undefined, 'chamcong')}
-            className="h-full flex flex-col items-center justify-start gap-1.5 pt-2.5 pb-2 px-1.5 sm:p-3 rounded-xl bg-slate-50/80 hover:bg-sky-50/70 border border-slate-200/80 hover:border-sky-200 transition-[colors,transform] cursor-pointer text-center active:scale-95"
+            className="focus-inset min-h-[52px] sm:min-h-[56px] px-3 py-2.5 flex items-center sm:justify-center gap-2.5 border-b border-r sm:border-b-0 border-slate-200 hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer text-left sm:text-center"
           >
-            <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 border border-sky-200 flex items-center justify-center shrink-0">
-              <Calendar className="w-4 h-4" />
-            </div>
-            <div className="w-full min-h-[26px] sm:min-h-[32px] flex items-center justify-center">
-              <span className="font-bold text-[10px] xs:text-[10.5px] sm:text-xs text-slate-800 leading-tight line-clamp-2">
-                Chấm Công
-              </span>
-            </div>
+            <span className="w-6 h-6 rounded-md bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0"><Calendar className="w-3.5 h-3.5" /></span>
+            <span className="font-semibold text-xs text-slate-800 leading-snug">
+              Chấm công
+            </span>
           </button>
 
-          {/* 2. Thi Đua */}
+          {/* 2. Thi đua */}
           <button
             type="button"
             onClick={() => onNavigateToTab('thidua')}
-            className="h-full flex flex-col items-center justify-start gap-1.5 pt-2.5 pb-2 px-1.5 sm:p-3 rounded-xl bg-slate-50/80 hover:bg-amber-50/70 border border-slate-200/80 hover:border-amber-200 transition-[colors,transform] cursor-pointer text-center active:scale-95"
+            className="focus-inset min-h-[52px] sm:min-h-[56px] px-3 py-2.5 flex items-center sm:justify-center gap-2.5 border-b sm:border-b-0 sm:border-r border-slate-200 hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer text-left sm:text-center"
           >
-            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 border border-amber-200 flex items-center justify-center shrink-0">
-              <Trophy className="w-4 h-4" />
-            </div>
-            <div className="w-full min-h-[26px] sm:min-h-[32px] flex items-center justify-center">
-              <span className="font-bold text-[10px] xs:text-[10.5px] sm:text-xs text-slate-800 leading-tight line-clamp-2">
-                Thi Đua
-              </span>
-            </div>
+            <span className="w-6 h-6 rounded-md bg-teal-100 text-teal-700 flex items-center justify-center shrink-0"><Trophy className="w-3.5 h-3.5" /></span>
+            <span className="font-semibold text-xs text-slate-800 leading-snug">
+              Thi đua
+            </span>
           </button>
 
-          {/* 3. Dịch Vụ */}
+          {/* 3. Dịch vụ */}
           <button
             type="button"
             onClick={() => onNavigateToTab('chamcong', undefined, 'dichvuthitruong')}
-            className="h-full flex flex-col items-center justify-start gap-1.5 pt-2.5 pb-2 px-1.5 sm:p-3 rounded-xl bg-slate-50/80 hover:bg-emerald-50/70 border border-slate-200/80 hover:border-emerald-200 transition-[colors,transform] cursor-pointer text-center active:scale-95"
+            className="focus-inset min-h-[52px] sm:min-h-[56px] px-3 py-2.5 flex items-center sm:justify-center gap-2.5 border-r border-slate-200 hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer text-left sm:text-center"
           >
-            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center shrink-0">
-              <Store className="w-4 h-4" />
-            </div>
-            <div className="w-full min-h-[26px] sm:min-h-[32px] flex items-center justify-center">
-              <span className="font-bold text-[10px] xs:text-[10.5px] sm:text-xs text-slate-800 leading-tight line-clamp-2">
-                Dịch Vụ
-              </span>
-            </div>
+            <span className="w-6 h-6 rounded-md bg-sky-100 text-sky-700 flex items-center justify-center shrink-0"><Store className="w-3.5 h-3.5" /></span>
+            <span className="font-semibold text-xs text-slate-800 leading-snug">
+              Dịch vụ
+            </span>
           </button>
 
-          {/* 4. Thời Gian Viếng Thăm */}
+          {/* 4. Thời gian viếng thăm */}
           <button
             type="button"
             onClick={() => onNavigateToTab('chamcong', undefined, 'thoigianviengtham')}
-            className="h-full flex flex-col items-center justify-start gap-1.5 pt-2.5 pb-2 px-1.5 sm:p-3 rounded-xl bg-slate-50/80 hover:bg-indigo-50/70 border border-slate-200/80 hover:border-indigo-200 transition-[colors,transform] cursor-pointer text-center active:scale-95"
+            className="focus-inset min-h-[52px] sm:min-h-[56px] px-3 py-2.5 flex items-center sm:justify-center gap-2.5 hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer text-left sm:text-center"
           >
-            <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-200 flex items-center justify-center shrink-0">
-              <Clock className="w-4 h-4" />
-            </div>
-            <div className="w-full min-h-[26px] sm:min-h-[32px] flex items-center justify-center">
-              <span className="font-bold text-[10px] xs:text-[10.5px] sm:text-xs text-slate-800 leading-tight line-clamp-2">
-                Thời Gian Viếng Thăm
-              </span>
-            </div>
+            <span className="w-6 h-6 rounded-md bg-amber-100 text-amber-700 flex items-center justify-center shrink-0"><Clock className="w-3.5 h-3.5" /></span>
+            <span className="font-semibold text-xs text-slate-800 leading-snug">
+              Thời gian viếng thăm
+            </span>
           </button>
         </div>
       </section>
@@ -834,218 +947,79 @@ export default function HomeOverview({
         <KPICards
           totalTarget={totalTarget}
           totalActual={totalActual}
-          onOpenDetail={() => onNavigateToTab('doanhso', 'doanhso')}
+          onOpenDetail={!isEmployeeView ? () => onNavigateToTab('doanhso', 'doanhso') : undefined}
         />
       </section>
 
       {/* -------------------------------------------------------------
           KHỐI 2: TIẾN ĐỘ NGÀNH HÀNG (HIỂN THỊ ĐẦY ĐỦ 9 NGÀNH HÀNG)
       ------------------------------------------------------------- */}
-      <section id="home-section-nganh-hang" className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 sm:p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-indigo-50 border border-indigo-200/80 flex items-center justify-center text-indigo-700 shrink-0">
-              <Layers className="w-4 h-4 text-indigo-700" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-[13px] sm:text-base font-extrabold uppercase tracking-wider text-slate-900 leading-tight truncate">
-                TIẾN ĐỘ NGÀNH HÀNG
-              </h3>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="text-[11px] font-bold text-slate-500 hidden sm:inline">9 Ngành Hàng FMCG</span>
-            <button
-              type="button"
-              onClick={() => setShowAllSectors(!showAllSectors)}
-              className="min-h-[40px] sm:min-h-0 text-xs font-bold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 px-3 py-1.5 rounded-xl flex items-center gap-1 cursor-pointer transition-[colors,transform] active:scale-95"
-            >
-              <span>{showAllSectors ? 'Thu Gọn' : 'Mở Rộng'}</span>
-              {showAllSectors ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            </button>
-          </div>
+      <section id="home-section-nganh-hang" className={`relative overflow-hidden bg-white rounded-xl border p-4 sm:p-5 space-y-3.5 ${isTetTheme ? 'border-[#D9B66F]/50' : 'border-slate-200'}`}>
+        <TetCardAccent position="top-right" />
+        <div className="relative z-10 flex flex-col gap-1 border-b border-slate-200 pb-3">
+          <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-tight">
+            Tiến độ ngành hàng
+          </h3>
+          <p className="text-xs font-semibold font-tabular text-slate-600">
+            {sectorsOnPace} / {totalSectorsCount} Ngành Hàng Kịp Tiến Độ - {cyclePercentage}% Thời Gian
+          </p>
         </div>
 
-        {/* 2.1: Thẻ tổng kết tỷ lệ đạt 100% (1 hàng ngang gọn trên Mobile) & Top 3 chậm nhất */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
-          <div className="sm:col-span-1 bg-emerald-50/40 border border-emerald-200/80 rounded-xl px-4 py-3 sm:p-4 flex flex-row sm:flex-col items-center sm:items-stretch justify-between gap-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-0.5 sm:gap-2 min-w-0">
-              <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                Ngành Đạt 100%
-              </span>
-              <span className="text-[10.5px] sm:hidden text-slate-500 font-medium truncate">
-                {sectorsAchieved100 === totalSectorsCount
-                  ? 'Toàn bộ ngành đạt chỉ tiêu'
-                  : `${totalSectorsCount - sectorsAchieved100} ngành cần bám sát`}
-              </span>
-              <span className="hidden sm:inline text-xs font-extrabold font-tabular text-emerald-700">
-                {((sectorsAchieved100 / totalSectorsCount) * 100).toFixed(0)}%
-              </span>
-            </div>
-
-            {/* Số 3/9 to rõ */}
-            <div className="sm:my-auto sm:py-3 flex items-baseline justify-end sm:justify-center text-center shrink-0">
-              <div className="flex items-baseline justify-center font-mono leading-none tracking-tight">
-                <span className="text-2xl sm:text-5xl lg:text-6xl font-black text-emerald-700">
-                  {sectorsAchieved100}
-                </span>
-                <span className="text-base sm:text-3xl lg:text-4xl font-extrabold text-slate-400 mx-0.5 sm:mx-1">
-                  /
-                </span>
-                <span className="text-base sm:text-3xl lg:text-4xl font-bold text-slate-500">
-                  {totalSectorsCount}
-                </span>
-              </div>
-              <span className="sm:hidden ml-1.5 text-[11px] font-extrabold font-tabular text-emerald-700 bg-emerald-100/80 px-1.5 py-0.5 rounded-md">
-                {((sectorsAchieved100 / totalSectorsCount) * 100).toFixed(0)}%
-              </span>
-            </div>
-
-            <div className="hidden sm:block text-center pt-1 border-t border-emerald-100/70">
-              <p className="text-[10.5px] text-slate-500 font-medium">
-                {sectorsAchieved100 === totalSectorsCount
-                  ? 'Toàn bộ ngành hàng đã đạt chỉ tiêu'
-                  : `${totalSectorsCount - sectorsAchieved100} ngành hàng cần tiếp tục bám sát`}
-              </p>
-            </div>
-          </div>
-
-          {/* 2.2: Top 3 Slowest Sectors */}
-          <div className="sm:col-span-2 bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-black text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-                Top 3 Ngành Hàng Đang Chậm Nhất
-              </span>
-              <span className="text-[10px] text-slate-500 font-semibold">Tỷ lệ hoàn thành</span>
-            </div>
-
-            <div className="space-y-2">
-              {top3SlowSectors.map((sector, index) => {
-                const isVeryLow = sector.completionRate < 50;
-                const isMedium = sector.completionRate >= 50 && sector.completionRate < 90;
-                const barColor = isVeryLow
-                  ? 'bg-rose-500'
-                  : isMedium
-                  ? 'bg-amber-500'
-                  : 'bg-emerald-500';
-
-                return (
-                  <div
-                    key={sector.category}
-                    className="bg-white border border-slate-200 rounded-lg p-2 sm:p-2.5 flex flex-col gap-1.5"
-                  >
-                    <div className="flex items-center justify-between text-xs font-bold">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-4 h-4 rounded-full bg-slate-100 border border-slate-300 text-slate-600 text-[10px] font-black flex items-center justify-center shrink-0">
-                          {index + 1}
-                        </span>
-                        <span className="font-extrabold text-slate-800 font-mono truncate text-[12.5px]">
-                          {sector.category}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 font-mono text-[11.5px] shrink-0">
-                        <span className="text-slate-500">Đạt:</span>
-                        <span className={`font-black ${isVeryLow ? 'text-rose-600' : isMedium ? 'text-amber-600' : 'text-emerald-600'}`}>
-                          {sector.completionRate.toFixed(1)}%
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Mini Progress Bar */}
-                    <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ${barColor}`}
-                        style={{ width: `${Math.min(100, Math.max(2, sector.completionRate))}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+        {/* Biểu đồ tiến độ 9 ngành hàng, đồng nhất với bản Web */}
+        <div className="rounded-xl border border-slate-200 overflow-hidden bg-white">
+          <div
+            className="h-[230px] w-full px-1.5 pt-2 pb-1 outline-none select-none [&_.recharts-wrapper]:outline-none [&_.recharts-surface]:outline-none [&_.recharts-layer]:outline-none"
+            role="img"
+            aria-label={"Biểu đồ tiến độ của " + totalSectorsCount + " ngành hàng"}
+          >
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <BarChart
+                data={mobileSectorChartData}
+                accessibilityLayer={false}
+                margin={{ top: 20, right: 4, left: -24, bottom: 32 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                <XAxis dataKey="category" axisLine={false} tickLine={false} interval={0} angle={-35} textAnchor="end" height={48} tick={{ fill: '#475569', fontSize: 8, fontWeight: 600 }} />
+                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 8 }} domain={[0, (dataMax: number) => Math.max(100, Math.ceil(Math.max(dataMax || 0, cyclePercentage) / 20) * 20)]} tickFormatter={(value) => value + '%'} />
+                <RechartsTooltip
+                  cursor={{ fill: 'rgba(15, 23, 42, 0.04)' }}
+                  content={({ active, payload }) => {
+                    if (!active || !payload || !payload.length) return null;
+                    const row = payload[0]?.payload;
+                    return <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[10px] shadow-md"><div className="font-bold text-slate-900">{row?.category}</div><div className="font-semibold text-emerald-700">Hoàn thành: {formatPercent(row?.completionRate)}</div><div className="text-slate-600">Thực hiện: {Number(row?.actual || 0).toFixed(2)} / Chỉ tiêu: {Number(row?.target || 0).toFixed(2)}</div></div>;
+                  }}
+                />
+                {cyclePercentage > 0 && <ReferenceLine y={cyclePercentage} stroke="#0f766e" strokeDasharray="3 3" strokeWidth={1.5} />}
+                <Bar dataKey="completionRate" radius={[4, 4, 0, 0]} maxBarSize={22} isAnimationActive={false}>
+                  {mobileSectorChartData.map((sector, index) => <Cell key={sector.category + index} fill={sector.fill} className="outline-none" />)}
+                  <LabelList dataKey="completionRate" content={(props: any) => {
+                    const x = Number(props?.x); const y = Number(props?.y); const width = Number(props?.width);
+                    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width)) return null;
+                    return <text x={x + width / 2} y={y - 4} textAnchor="middle" fill="#1e293b" stroke="#ffffff" strokeWidth={2.5} paintOrder="stroke" fontSize={8} fontWeight={700}>{Number(props?.value || 0).toFixed(1)}%</text>;
+                  }} />
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         </div>
-
-        {/* 2.3: Danh Sách Hiển Thị Chi Tiết Đầy Đủ Các Ngành Hàng */}
-        {showAllSectors && (
-          <div className="pt-3 border-t border-slate-100 space-y-2.5 animate-fadeIn">
-            <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-              <span className="text-[11px] font-black uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-indigo-600" />
-                CHI TIẾT CÁC NGÀNH HÀNG
-              </span>
-              <span className="text-[10.5px] text-slate-500 font-medium">
-                (Thực hiện / Chỉ tiêu)
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 xs:grid-cols-3 sm:grid-cols-3 lg:grid-cols-3 gap-2 sm:gap-2.5">
-              {sectorRows.map((sector) => {
-                const isOver = sector.completionRate >= 100;
-                const isMedium = sector.completionRate >= 80 && sector.completionRate < 100;
-                const barColor = isOver ? 'bg-emerald-500' : isMedium ? 'bg-amber-500' : 'bg-rose-500';
-
-                return (
-                  <div
-                    key={sector.category}
-                    className="p-2 sm:p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-white transition-colors flex flex-col justify-between gap-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-extrabold text-xs sm:text-sm font-mono text-slate-900 truncate">
-                        {sector.category}
-                      </span>
-                      <span className={`text-[11px] font-extrabold font-tabular ${
-                        isOver
-                          ? 'text-emerald-700'
-                          : isMedium
-                          ? 'text-amber-700'
-                          : 'text-rose-600'
-                      }`}>
-                        {sector.completionRate.toFixed(1)}%
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[10.5px] text-slate-500 font-tabular font-medium">
-                      <span>Đạt: <strong className="text-slate-800 font-extrabold">{sector.actual.toFixed(2)}</strong></span>
-                      <span>CT: {sector.target.toFixed(2)}</span>
-                    </div>
-
-                    <div className="w-full bg-slate-200/90 h-1.5 rounded-full overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ${barColor}`}
-                        style={{ width: `${Math.min(100, Math.max(2, sector.completionRate))}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
       </section>
 
       {/* -------------------------------------------------------------
-          KHỐI 3: TỔNG QUAN KÍCH HOẠT (ACTIVATION - LƯỚI 2x2 TRÊN MOBILE)
+          KHỐI 3: TỔNG QUAN KÍCH HOẠT (ACTIVATION - DẢI CHỈ SỐ PHẲNG)
       ------------------------------------------------------------- */}
-      <section id="home-section-kich-hoat" className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 sm:p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-center text-emerald-700 shrink-0">
-              <Zap className="w-4 h-4 text-emerald-700" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-[13px] sm:text-base font-extrabold uppercase tracking-wider text-slate-900 leading-tight truncate">
-                TỔNG QUAN KÍCH HOẠT
-              </h3>
-            </div>
+      <section id="home-section-kich-hoat" className={`relative overflow-hidden bg-white rounded-xl border p-4 sm:p-5 space-y-4 ${isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]' : 'border-slate-200'}`}>
+        <TetCardAccent position="top-right" className="opacity-45" />
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-tight truncate">
+              Tổng quan kích hoạt
+            </h3>
           </div>
 
           <button
             type="button"
             onClick={() => onNavigateToTab('kichhoat')}
-            className="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-xl border border-emerald-200/80 transition-[colors,transform] cursor-pointer active:scale-95 shrink-0"
+            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1 px-3 py-2 sm:py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold rounded-lg border border-emerald-200 transition-colors cursor-pointer shrink-0"
           >
             <span className="sm:hidden">Chi tiết</span>
             <span className="hidden sm:inline">Chi tiết kích hoạt</span>
@@ -1053,267 +1027,163 @@ export default function HomeOverview({
           </button>
         </div>
 
-        {/* 4 Metric Cards for Activation: Lưới 2x2 hiển thị đầy đủ không bị tràn màn hình */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
-          {/* Card 1: 3 Ngành Hàng */}
-          <div className="bg-slate-50/70 border border-indigo-200/70 rounded-xl p-3 sm:p-3.5 flex flex-col justify-between space-y-2">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[10.5px] sm:text-[11px] font-extrabold uppercase tracking-wider text-indigo-900 truncate">
-                3 Ngành Hàng
-              </span>
-              <span className="text-[11px] font-extrabold text-indigo-700 font-tabular shrink-0">
-                {t3Percentage.toFixed(0)}%
-              </span>
-            </div>
-            <div>
-              <div className="text-base xs:text-lg sm:text-2xl font-black text-indigo-950 font-tabular leading-tight">
-                {activationSummary.t3ActualTotal} <span className="text-xs font-semibold text-slate-500 font-sans">/ {activationSummary.t3TargetTotal}</span>
-              </div>
-              <div className="w-full bg-slate-200/80 h-1.5 rounded-full overflow-hidden mt-2">
-                <div
-                  className="h-full bg-indigo-600 rounded-full transition-all duration-500"
-                  style={{ width: `${Math.min(100, Math.max(0, t3Percentage))}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Card 2: 4 Ngành Hàng */}
-          <div className="bg-slate-50/70 border border-teal-200/70 rounded-xl p-3 sm:p-3.5 flex flex-col justify-between space-y-2">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[10.5px] sm:text-[11px] font-extrabold uppercase tracking-wider text-teal-900 truncate">
-                4 Ngành Hàng
-              </span>
-              <span className="text-[11px] font-extrabold text-teal-700 font-tabular shrink-0">
-                {t4Percentage.toFixed(0)}%
-              </span>
-            </div>
-            <div>
-              <div className="text-base xs:text-lg sm:text-2xl font-black text-teal-950 font-tabular leading-tight">
-                {activationSummary.t4ActualTotal} <span className="text-xs font-semibold text-slate-500 font-sans">/ {activationSummary.t4TargetTotal}</span>
-              </div>
-              <div className="w-full bg-slate-200/80 h-1.5 rounded-full overflow-hidden mt-2">
-                <div
-                  className="h-full bg-teal-600 rounded-full transition-all duration-500"
-                  style={{ width: `${Math.min(100, Math.max(0, t4Percentage))}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Card 3: KH Đạt Chuẩn */}
-          <div className="bg-slate-50/70 border border-emerald-200/70 rounded-xl p-3 sm:p-3.5 flex flex-col justify-between space-y-2">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[10.5px] sm:text-[11px] font-extrabold uppercase tracking-wider text-emerald-900 truncate">
-                KH Đạt Chuẩn
-              </span>
-              <span className="text-[11px] font-extrabold text-emerald-700 font-tabular shrink-0">
-                {khPercentage.toFixed(0)}%
-              </span>
-            </div>
-            <div>
-              <div className="text-base xs:text-lg sm:text-2xl font-black text-emerald-950 font-tabular leading-tight">
-                {activationSummary.khActualTotal} <span className="text-xs font-semibold text-slate-500 font-sans">/ {activationSummary.khTargetTotal}</span>
-              </div>
-              <div className="w-full bg-slate-200/80 h-1.5 rounded-full overflow-hidden mt-2">
-                <div
-                  className="h-full bg-emerald-600 rounded-full transition-all duration-500"
-                  style={{ width: `${Math.min(100, Math.max(0, khPercentage))}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Card 4: Kích Hoạt KH HRC */}
-          <div className="bg-slate-50/70 border border-amber-200/70 rounded-xl p-3 sm:p-3.5 flex flex-col justify-between space-y-2">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[10.5px] sm:text-[11px] font-extrabold uppercase tracking-wider text-amber-900 truncate">
-                KH Horeca
-              </span>
-              <span className="text-[11px] font-extrabold text-amber-700 font-tabular shrink-0">
-                {activationSummary.khmTargetTotal > 0 ? `${khmPercentage.toFixed(0)}%` : '—'}
-              </span>
-            </div>
-            <div>
-              <div className="text-base xs:text-lg sm:text-2xl font-black text-amber-950 font-tabular leading-tight">
-                {activationSummary.khmTargetTotal > 0 ? (
+        {/* Bố cục giống phân hệ Kích Hoạt: Thực Hiện / Chỉ Tiêu ở giữa, màu và định dạng thanh đồng nhất với Kích Hoạt */}
+        <div className="border border-slate-200 rounded-xl overflow-hidden grid grid-cols-2 bg-white">
+          {[
+            { label: '3 Ngành Hàng', actual: activationSummary.t3ActualTotal, target: activationSummary.t3TargetTotal, rate: t3Percentage },
+            { label: '4 Ngành Hàng', actual: activationSummary.t4ActualTotal, target: activationSummary.t4TargetTotal, rate: t4Percentage },
+            { label: 'KH Đạt Chuẩn', actual: activationSummary.khActualTotal, target: activationSummary.khTargetTotal, rate: khPercentage },
+            { label: 'KH HRC', actual: activationSummary.khmActualTotal, target: activationSummary.khmTargetTotal, rate: khmPercentage },
+          ].map((metric, index) => {
+            const hasTarget = metric.target > 0 && (metric.label !== 'KH HRC' || showHRC);
+            const barColor = metric.rate >= 100 ? 'bg-[#078D68]' : 'bg-amber-500';
+            const borderClass = index < 2 ? 'border-b border-slate-200' : '';
+            const columnBorder = index % 2 === 0 ? 'border-r border-slate-200' : '';
+            return (
+              <div key={metric.label} className={`min-h-[116px] px-3 py-3 flex flex-col items-center justify-center gap-2 text-center ${borderClass} ${columnBorder}`}>
+                <span className="w-full text-[11px] font-extrabold uppercase tracking-tight text-slate-700 truncate">{metric.label}</span>
+                {hasTarget ? (
                   <>
-                    {activationSummary.khmActualTotal} <span className="text-xs font-semibold text-slate-500 font-sans">/ {activationSummary.khmTargetTotal}</span>
+                    <div className="grid grid-cols-2 w-full max-w-[220px] gap-2">
+                      <div className="flex flex-col items-center min-w-0">
+                        <span className="text-[10px] leading-tight text-slate-500">Thực hiện</span>
+                        <strong className="text-sm font-bold font-tabular text-slate-900 whitespace-nowrap">{metric.actual.toLocaleString('vi-VN')}</strong>
+                      </div>
+                      <div className="flex flex-col items-center min-w-0">
+                        <span className="text-[10px] leading-tight text-slate-500">Chỉ tiêu</span>
+                        <strong className="text-sm font-bold font-tabular text-slate-900 whitespace-nowrap">{metric.target.toLocaleString('vi-VN')}</strong>
+                      </div>
+                    </div>
+                    <div className="relative w-full max-w-[220px] h-5 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label={"Tiến độ " + metric.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.max(0, metric.rate))}>
+                      <div className={`h-full rounded-full transition-all duration-500 ${barColor}`} style={{ width: `${Math.min(100, Math.max(0, metric.rate))}%` }} />
+                      <span className={`absolute inset-0 flex items-center justify-center text-sm font-bold font-tabular leading-none ${metric.rate >= 100 ? 'text-white' : 'text-slate-900'}`}>{metric.rate.toFixed(0)}%</span>
+                    </div>
                   </>
                 ) : (
-                  <span className="text-xs sm:text-sm font-semibold text-slate-400">Không áp dụng</span>
+                  <span className="text-xs font-medium text-slate-500">Không áp dụng</span>
                 )}
               </div>
-              <div className="w-full bg-slate-200/80 h-1.5 rounded-full overflow-hidden mt-2">
-                <div
-                  className="h-full bg-amber-600 rounded-full transition-all duration-500"
-                  style={{ width: `${activationSummary.khmTargetTotal > 0 ? Math.min(100, Math.max(0, khmPercentage)) : 0}%` }}
-                />
-              </div>
-            </div>
-          </div>
+            );
+          })}
         </div>
       </section>
 
       {/* -------------------------------------------------------------
-          KHỐI 4: TIẾN ĐỘ TRƯNG BÀY (TÁCH 2 PHẦN: TRẢ PHÍ & TỰ NHIÊN - LƯỚI 2x2)
+          KHỐI 4: TIẾN ĐỘ TRƯNG BÀY (TRẢ PHÍ & TỰ NHIÊN)
       ------------------------------------------------------------- */}
-      <section id="home-section-trung-bay" className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 sm:p-5 space-y-4 sm:space-y-5">
-        {/* Header khối */}
-        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-amber-50 border border-amber-200/80 flex items-center justify-center text-amber-700 shrink-0">
-              <Camera className="w-4 h-4 text-amber-700" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-[13px] sm:text-base font-extrabold uppercase tracking-wider text-slate-900 leading-tight truncate">
-                TIẾN ĐỘ TRƯNG BÀY
-              </h3>
-            </div>
+      <section id="home-section-trung-bay" className={`relative overflow-hidden bg-white rounded-xl border p-4 sm:p-5 space-y-4 sm:space-y-5 ${isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]' : 'border-slate-200'}`}>
+        <TetCardAccent position="top-right" className="opacity-45" />
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-tight truncate">
+              Tiến độ trưng bày
+            </h3>
           </div>
 
           <button
             type="button"
             onClick={() => onNavigateToTab('trungbay')}
-            className="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold rounded-xl border border-amber-200/80 transition-[colors,transform] cursor-pointer active:scale-95 shrink-0"
+            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1 px-3 py-2 sm:py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold rounded-lg border border-emerald-200 transition-colors cursor-pointer shrink-0"
           >
             <span className="sm:hidden">Chi tiết</span>
             <span className="hidden sm:inline">Chi tiết trưng bày</span>
-            <ChevronRight className="w-3.5 h-3.5 text-amber-700" />
+            <ChevronRight className="w-3.5 h-3.5 text-emerald-700" />
           </button>
         </div>
 
         {/* PHẦN 1: TRƯNG BÀY TRẢ PHÍ */}
-        <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-amber-200" />
-            <h4 className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-800">
-              1. Trưng Bày Trả Phí
-            </h4>
-          </div>
+        <div className="space-y-2.5">
+          <h4 className="text-xs sm:text-sm font-bold text-slate-800">
+            1. Trưng bày trả phí
+          </h4>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
-            {/* Metric 1: Tổng Điểm Bán */}
-            <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-2.5 sm:p-3.5 flex flex-col justify-between">
-              <span className="text-[10px] sm:text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1 mb-1 truncate">
-                <Store className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+          <div className="border border-slate-200 rounded-xl overflow-hidden grid grid-cols-4 divide-x divide-slate-200 bg-white">
+            <div className="px-1 py-2.5 sm:p-3.5 flex flex-col items-center justify-between gap-1.5 text-center min-w-0">
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-600 leading-tight">
                 Tổng Điểm Bán
               </span>
-              <div>
-                <div className="text-lg sm:text-2xl font-black text-slate-800 font-tabular leading-tight">
-                  {cttbSummary.totalParticipants.toLocaleString('vi-VN')}
-                </div>
-                <span className="text-[10px] text-slate-500 font-medium">Điểm tham gia</span>
+              <div className="text-base sm:text-xl font-bold text-slate-900 font-tabular leading-tight w-full text-center">
+                {cttbSummary.totalParticipants}
               </div>
             </div>
 
-            {/* Metric 2: Điểm Bán Đạt */}
-            <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-xl p-2.5 sm:p-3.5 flex flex-col justify-between">
-              <span className="text-[10px] sm:text-[11px] font-bold text-emerald-800 uppercase tracking-wider flex items-center gap-1 mb-1 truncate">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <div className="px-1 py-2.5 sm:p-3.5 flex flex-col items-center justify-between gap-1.5 text-center min-w-0">
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-600 leading-tight">
                 Điểm Bán Đạt
               </span>
-              <div>
-                <div className="text-lg sm:text-2xl font-black text-emerald-700 font-tabular leading-tight">
-                  {cttbSummary.totalAchieved.toLocaleString('vi-VN')}
-                </div>
-                <span className="text-[10px] text-emerald-600 font-bold">Đạt tiêu chuẩn</span>
+              <div className="text-base sm:text-xl font-bold text-emerald-700 font-tabular leading-tight w-full text-center">
+                {cttbSummary.totalAchieved}
               </div>
             </div>
 
-            {/* Metric 3: Tỉ Lệ Đạt */}
-            <div className="bg-teal-50/70 border border-teal-200/80 rounded-xl p-2.5 sm:p-3.5 flex flex-col justify-between">
-              <span className="text-[10px] sm:text-[11px] font-bold text-teal-800 uppercase tracking-wider flex items-center gap-1 mb-1 truncate">
-                <TrendingUp className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+            <div className="px-1 py-2.5 sm:p-3.5 flex flex-col items-center justify-between gap-1.5 text-center min-w-0">
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-600 leading-tight">
                 Tỉ Lệ Đạt
               </span>
-              <div>
-                <div className="text-lg sm:text-2xl font-black text-teal-700 font-tabular leading-tight">
-                  {cttbSummary.rate.toFixed(1)}%
-                </div>
-                <span className="text-[10px] text-teal-600 font-bold">Hoàn thành</span>
+              <div className={`text-base sm:text-xl font-bold font-tabular leading-tight w-full text-center ${
+                cttbSummary.rate >= 100 ? 'text-emerald-700' : cttbSummary.rate >= 80 ? 'text-teal-700' : 'text-amber-700'
+              }`}>
+                {formatPercent(cttbSummary.rate)}
               </div>
             </div>
 
-            {/* Metric 4: Chưa Có Ảnh */}
-            <div className="bg-rose-50/70 border border-rose-200/80 rounded-xl p-2.5 sm:p-3.5 flex flex-col justify-between">
-              <span className="text-[10px] sm:text-[11px] font-bold text-rose-800 uppercase tracking-wider flex items-center gap-1 mb-1 truncate">
-                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+            <div className="px-1 py-2.5 sm:p-3.5 flex flex-col items-center justify-between gap-1.5 text-center min-w-0">
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-600 leading-tight">
                 Chưa Có Ảnh
               </span>
-              <div>
-                <div className="text-lg sm:text-2xl font-black text-rose-600 font-tabular leading-tight">
-                  {cttbSummary.totalNoPhotos.toLocaleString('vi-VN')}
-                </div>
-                <span className="text-[10px] text-rose-600 font-bold">Thiếu ảnh</span>
+              <div className={`text-base sm:text-xl font-bold font-tabular leading-tight w-full text-center ${
+                cttbSummary.totalNoPhotos > 0 ? 'text-rose-600' : 'text-slate-500'
+              }`}>
+                {cttbSummary.totalNoPhotos}
               </div>
             </div>
           </div>
         </div>
 
         {/* PHẦN 2: TRƯNG BÀY TỰ NHIÊN */}
-        <div className="space-y-3 pt-4 border-t border-slate-100">
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-200" />
-            <h4 className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-800">
-              2. Trưng Bày Tự Nhiên
-            </h4>
-          </div>
+        <div className="space-y-2.5 pt-4 border-t border-slate-100">
+          <h4 className="text-xs sm:text-sm font-bold text-slate-800">
+            2. Trưng bày tự nhiên
+          </h4>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
-            {/* Metric 1: Tổng Điểm Bán */}
-            <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-2.5 sm:p-3.5 flex flex-col justify-between">
-              <span className="text-[10px] sm:text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1 mb-1 truncate">
-                <Store className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+          <div className="border border-slate-200 rounded-xl overflow-hidden grid grid-cols-4 divide-x divide-slate-200 bg-white">
+            <div className="px-1 py-2.5 sm:p-3.5 flex flex-col items-center justify-between gap-1.5 text-center min-w-0">
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-600 leading-tight">
                 Tổng Điểm Bán
               </span>
-              <div>
-                <div className="text-lg sm:text-2xl font-black text-slate-800 font-tabular leading-tight">
-                  {tuNhienSummary.khThamGia.toLocaleString('vi-VN')}
-                </div>
-                <span className="text-[10px] text-slate-500 font-medium">Điểm tham gia</span>
+              <div className="text-base sm:text-xl font-bold text-slate-900 font-tabular leading-tight w-full text-center">
+                {tuNhienSummary.khThamGia}
               </div>
             </div>
 
-            {/* Metric 2: Điểm Bán Đạt */}
-            <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-xl p-2.5 sm:p-3.5 flex flex-col justify-between">
-              <span className="text-[10px] sm:text-[11px] font-bold text-emerald-800 uppercase tracking-wider flex items-center gap-1 mb-1 truncate">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <div className="px-1 py-2.5 sm:p-3.5 flex flex-col items-center justify-between gap-1.5 text-center min-w-0">
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-600 leading-tight">
                 Điểm Bán Đạt
               </span>
-              <div>
-                <div className="text-lg sm:text-2xl font-black text-emerald-700 font-tabular leading-tight">
-                  {tuNhienSummary.khDat.toLocaleString('vi-VN')}
-                </div>
-                <span className="text-[10px] text-emerald-600 font-bold">Đạt tiêu chuẩn</span>
+              <div className="text-base sm:text-xl font-bold text-emerald-700 font-tabular leading-tight w-full text-center">
+                {tuNhienSummary.khDat}
               </div>
             </div>
 
-            {/* Metric 3: Tỉ Lệ Đạt */}
-            <div className="bg-teal-50/70 border border-teal-200/80 rounded-xl p-2.5 sm:p-3.5 flex flex-col justify-between">
-              <span className="text-[10px] sm:text-[11px] font-bold text-teal-800 uppercase tracking-wider flex items-center gap-1 mb-1 truncate">
-                <TrendingUp className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+            <div className="px-1 py-2.5 sm:p-3.5 flex flex-col items-center justify-between gap-1.5 text-center min-w-0">
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-600 leading-tight">
                 Tỉ Lệ Đạt
               </span>
-              <div>
-                <div className="text-lg sm:text-2xl font-black text-teal-700 font-tabular leading-tight">
-                  {tuNhienSummary.rate.toFixed(1)}%
-                </div>
-                <span className="text-[10px] text-teal-600 font-bold">Hoàn thành</span>
+              <div className={`text-base sm:text-xl font-bold font-tabular leading-tight w-full text-center ${
+                tuNhienSummary.rate >= 100 ? 'text-emerald-700' : tuNhienSummary.rate >= 80 ? 'text-teal-700' : 'text-amber-700'
+              }`}>
+                {formatPercent(tuNhienSummary.rate)}
               </div>
             </div>
 
-            {/* Metric 4: Chưa Có Ảnh */}
-            <div className="bg-rose-50/70 border border-rose-200/80 rounded-xl p-2.5 sm:p-3.5 flex flex-col justify-between">
-              <span className="text-[10px] sm:text-[11px] font-bold text-rose-800 uppercase tracking-wider flex items-center gap-1 mb-1 truncate">
-                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+            <div className="px-1 py-2.5 sm:p-3.5 flex flex-col items-center justify-between gap-1.5 text-center min-w-0">
+              <span className="text-[10px] sm:text-xs font-semibold text-slate-600 leading-tight">
                 Chưa Có Ảnh
               </span>
-              <div>
-                <div className="text-lg sm:text-2xl font-black text-rose-600 font-tabular leading-tight">
-                  {tuNhienSummary.khKhongBoAnh.toLocaleString('vi-VN')}
-                </div>
-                <span className="text-[10px] text-rose-600 font-bold">Thiếu ảnh</span>
+              <div className={`text-base sm:text-xl font-bold font-tabular leading-tight w-full text-center ${
+                tuNhienSummary.khKhongBoAnh > 0 ? 'text-rose-600' : 'text-slate-500'
+              }`}>
+                {tuNhienSummary.khKhongBoAnh}
               </div>
             </div>
           </div>
@@ -1323,26 +1193,22 @@ export default function HomeOverview({
       {/* -------------------------------------------------------------
           KHỐI 5: TỔNG QUAN THI ĐUA (COMPETITION)
       ------------------------------------------------------------- */}
-      <section id="home-section-thi-dua" className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 sm:p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-amber-50 border border-amber-200/80 flex items-center justify-center text-amber-700 shrink-0">
-              <Award className="w-4 h-4 text-amber-600" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-[13px] sm:text-base font-extrabold uppercase tracking-wider text-slate-900 leading-tight truncate">
-                TỔNG QUAN THI ĐUA
-              </h3>
-            </div>
+      <section id="home-section-thi-dua" className={`relative overflow-hidden bg-white rounded-xl border p-4 sm:p-5 space-y-4 ${isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]' : 'border-slate-200'}`}>
+        <TetCardAccent position="top-right" className="opacity-45" />
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3">
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-tight truncate">
+              Tổng quan thi đua
+            </h3>
           </div>
           <button
             type="button"
             onClick={() => onNavigateToTab('thidua')}
-            className="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold rounded-xl border border-amber-200/80 transition-[colors,transform] cursor-pointer active:scale-95 shrink-0"
+            className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1 px-3 py-2 sm:py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold rounded-lg border border-emerald-200 transition-colors cursor-pointer shrink-0"
           >
             <span className="sm:hidden">Chi tiết</span>
             <span className="hidden sm:inline">Chi tiết thi đua</span>
-            <ChevronRight className="w-3.5 h-3.5 text-amber-700" />
+            <ChevronRight className="w-3.5 h-3.5 text-emerald-700" />
           </button>
         </div>
 
@@ -1352,91 +1218,91 @@ export default function HomeOverview({
           </div>
         ) : (
           <div className="space-y-3">
-            {/* 3 Thống kê tổng quan Thi Đua: Số CT đang chạy (bấm để mở danh sách), Tổng Tiền Thưởng, Số NV Đạt Thưởng */}
-            <div className="grid grid-cols-3 gap-2 sm:gap-3 bg-amber-50/45 p-3 rounded-xl border border-amber-200/80">
-              {/* 1. Số CT Thi Đua đang chạy (Interactive toggle button) */}
+            {/* 3 Thống kê tổng quan Thi đua trên cùng dải phân chia đường kẻ mảnh */}
+            <div className="border border-slate-200 rounded-xl overflow-hidden grid grid-cols-3 divide-x divide-slate-200 bg-white">
+              {/* 1. CT đang chạy */}
               <button
                 type="button"
                 onClick={() => setShowCompetitionList((prev) => !prev)}
                 aria-expanded={showCompetitionList}
-                className={`flex flex-col items-center justify-center text-center px-1.5 py-1 rounded-lg transition-[colors,transform] cursor-pointer active:scale-[0.97] ${
-                  showCompetitionList
-                    ? 'bg-amber-100/80 ring-1 ring-amber-300/90'
-                    : 'hover:bg-amber-100/50'
+                className={`focus-inset min-h-[56px] flex flex-col items-center justify-center text-center px-2 py-2.5 transition-colors cursor-pointer ${
+                  showCompetitionList ? 'bg-slate-50' : 'hover:bg-slate-50'
                 }`}
                 title="Bấm để xem hoặc thu gọn danh sách chương trình thi đua"
               >
-                <span className="text-[9.5px] sm:text-[11px] font-bold text-slate-600 uppercase tracking-wider line-clamp-1">
-                  CT Đang Chạy
+                <span className="text-[11px] sm:text-xs font-medium text-slate-600 line-clamp-1">
+                  CT đang chạy
                 </span>
-                <span className="text-sm sm:text-xl font-black text-amber-700 font-tabular leading-tight mt-0.5">
-                  {thiDuaSummary.activeCount}
-                </span>
-                <span className="text-[9px] sm:text-[10px] font-bold text-amber-800 inline-flex items-center gap-0.5 max-w-full">
-                  <span className="truncate">
-                    {selectedEmpThiDua ? `${selectedEmpThiDua.completedCount} CT đạt` : 'Chương trình'}
-                  </span>
+                <span className="text-sm sm:text-xl font-bold text-slate-900 font-tabular leading-tight mt-1 inline-flex items-center gap-1">
+                  <span>{thiDuaSummary.activeCount}</span>
                   {showCompetitionList ? (
-                    <ChevronUp className="w-3 h-3 shrink-0 text-amber-700" />
+                    <ChevronUp className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                   ) : (
-                    <ChevronDown className="w-3 h-3 shrink-0 text-amber-700" />
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                   )}
                 </span>
+                {selectedEmpThiDua && (
+                  <span className="text-[10px] font-semibold text-emerald-700 truncate max-w-full mt-0.5">
+                    {selectedEmpThiDua.completedCount} CT đạt
+                  </span>
+                )}
               </button>
 
-              {/* 2. Tổng Tiền Thưởng */}
-              <div className="flex flex-col items-center justify-center text-center px-1 py-0.5 border-x border-amber-200/80">
-                <span className="text-[9.5px] sm:text-[11px] font-bold text-amber-800 uppercase tracking-wider line-clamp-1">
-                  {selectedEmpThiDua ? 'Thưởng NV' : 'Tổng Tiền Thưởng'}
+              {/* 2. Tổng tiền thưởng */}
+              <div className="flex flex-col items-center justify-center text-center px-2 py-2.5">
+                <span className="text-[11px] sm:text-xs font-medium text-slate-600 line-clamp-1">
+                  {selectedEmpThiDua ? 'Thưởng NV' : 'Tổng tiền thưởng'}
                 </span>
-                <span className="text-xs sm:text-xl font-black text-amber-900 font-mono tracking-tight leading-tight mt-0.5 whitespace-nowrap">
+                <span className="text-xs sm:text-xl font-bold text-amber-700 font-tabular tracking-tight leading-tight mt-1 whitespace-nowrap">
                   {(selectedEmpThiDua ? selectedEmpThiDua.totalBonus : thiDuaSummary.grandTotalBonus).toLocaleString('vi-VN')}{' '}
-                  <span className="text-[9px] sm:text-xs font-sans font-bold">₫</span>
+                  <span className="text-[10px] sm:text-xs font-semibold">₫</span>
                 </span>
-                <span className="text-[9px] sm:text-[10px] font-semibold text-amber-700/80 truncate max-w-full">
-                  {selectedEmpThiDua
-                    ? `Đội: ${thiDuaSummary.grandTotalBonus.toLocaleString('vi-VN')}₫`
-                    : 'toàn đội ngũ'}
-                </span>
+                {selectedEmpThiDua && (
+                  <span className="text-[10px] font-medium text-slate-500 truncate max-w-full mt-0.5">
+                    Đội: {thiDuaSummary.grandTotalBonus.toLocaleString('vi-VN')}₫
+                  </span>
+                )}
               </div>
 
-              {/* 3. Số nhân viên đạt thưởng */}
-              <div className="flex flex-col items-center justify-center text-center px-1 py-0.5">
-                <span className="text-[9.5px] sm:text-[11px] font-bold text-emerald-800 uppercase tracking-wider line-clamp-1">
-                  NV Đạt Thưởng
+              {/* 3. NV đạt thưởng */}
+              <div className="flex flex-col items-center justify-center text-center px-2 py-2.5">
+                <span className="text-[11px] sm:text-xs font-medium text-slate-600 line-clamp-1">
+                  NV đạt thưởng
                 </span>
-                <span className="text-sm sm:text-xl font-black text-emerald-700 font-tabular leading-tight mt-0.5 whitespace-nowrap">
+                <span className="text-sm sm:text-xl font-bold text-emerald-700 font-tabular leading-tight mt-1 whitespace-nowrap">
                   {thiDuaSummary.rewardedEmpCount}{' '}
-                  <span className="text-[10px] sm:text-xs font-semibold text-slate-500">
+                  <span className="text-[11px] sm:text-xs font-medium text-slate-500">
                     / {thiDuaSummary.totalEmployees}
                   </span>
                 </span>
-                <span className="text-[9px] sm:text-[10px] font-semibold text-emerald-700/80 truncate max-w-full">
-                  {selectedEmpThiDua
-                    ? (selectedEmpThiDua.totalBonus > 0 ? 'Đã có thưởng' : 'Chưa có thưởng')
-                    : 'nhân viên đạt'}
-                </span>
+                {selectedEmpThiDua && (
+                  <span className={`text-[10px] font-semibold truncate max-w-full mt-0.5 ${
+                    selectedEmpThiDua.totalBonus > 0 ? 'text-emerald-700' : 'text-slate-500'
+                  }`}>
+                    {selectedEmpThiDua.totalBonus > 0 ? 'Đã có thưởng' : 'Chưa có thưởng'}
+                  </span>
+                )}
               </div>
             </div>
 
             {showCompetitionList && (
-              <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-2.5 pt-1 animate-fadeIn">
+              <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-2.5 pt-1 animate-fadeIn">
                 {activeCompetitions.map((prog: any, pIdx: number) => (
                   <button
                     type="button"
                     key={prog.id || pIdx}
                     onClick={() => onNavigateToTab('thidua')}
-                    className="min-h-[46px] p-3 rounded-xl border border-amber-200/80 bg-amber-50/35 hover:border-amber-400 hover:bg-amber-50/70 transition-[colors,transform] cursor-pointer flex items-center justify-between gap-2 group active:scale-[0.98] text-left"
+                    className="min-h-[46px] p-3 rounded-xl border border-slate-200 bg-white hover:border-emerald-300 hover:bg-slate-50 transition-colors cursor-pointer flex items-center justify-between gap-2 group text-left"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-5 h-5 rounded-md bg-amber-500 text-white font-bold text-[10px] font-tabular flex items-center justify-center shrink-0">
+                      <span className="w-5 h-5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 font-bold text-[10px] font-tabular flex items-center justify-center shrink-0">
                         {pIdx + 1}
                       </span>
-                      <h4 className="font-bold text-xs text-slate-900 truncate group-hover:text-amber-800 transition-colors">
+                      <h4 className="font-semibold text-xs text-slate-900 truncate group-hover:text-emerald-800 transition-colors">
                         {prog.shortTitle || prog.title}
                       </h4>
                     </div>
-                    <ChevronRight className="w-3.5 h-3.5 text-amber-500/80 group-hover:text-amber-700 group-hover:translate-x-0.5 transition-[colors,transform] shrink-0" />
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-emerald-700 shrink-0" />
                   </button>
                 ))}
               </div>
@@ -1445,6 +1311,7 @@ export default function HomeOverview({
         )}
       </section>
 
+      </div>
     </div>
   );
 }

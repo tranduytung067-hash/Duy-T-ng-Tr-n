@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   X,
   Check,
@@ -18,6 +18,7 @@ import {
   Upload,
   RotateCcw,
   Layers,
+  ClipboardCheck,
 } from 'lucide-react';
 import { notify } from '../utils/notify';
 import { useDialogFocus } from '../utils/useDialogFocus';
@@ -44,11 +45,12 @@ export const APP_ICON_OPTIONS: AppIconOption[] = [
   { id: 'building', name: 'Tập Đoàn Wilmar', category: 'Tổ Chức', gradient: 'from-slate-700 to-slate-900' },
   { id: 'globe', name: 'Thị Trường Toàn Cầu', category: 'Mở Rộng', gradient: 'from-cyan-600 to-blue-700' },
   { id: 'wheat', name: 'Nông Sản & Dầu Thực Vật', category: 'Ngành Hàng', gradient: 'from-amber-500 to-yellow-700' },
+  { id: 'clipboard', name: 'Kiểm Tra & Điều Hành', category: 'Hệ Thống', gradient: 'from-emerald-600 to-green-700' },
 ];
 
 export const renderAppIconElement = (iconId: string, customUrl?: string, className = 'w-5 h-5 text-white') => {
   if (customUrl && customUrl.trim()) {
-    return <img src={customUrl} alt="App Logo" className="w-full h-full object-cover rounded-xl" />;
+    return <img src={customUrl} alt="App Logo" className="w-full h-full object-contain rounded-xl" />;
   }
   switch (iconId) {
     case 'chart':
@@ -77,6 +79,8 @@ export const renderAppIconElement = (iconId: string, customUrl?: string, classNa
       return <Globe className={className} />;
     case 'wheat':
       return <Wheat className={className} />;
+    case 'clipboard':
+      return <ClipboardCheck className={className} />;
     case 'layers':
     default:
       return <Layers className={className} />;
@@ -100,9 +104,17 @@ export const AppIconPickerModal: React.FC<AppIconPickerModalProps> = ({
 }) => {
   const [selectedIconId, setSelectedIconId] = useState<string>(currentIconId || 'layers');
   const [customUrl, setCustomUrl] = useState<string>(currentCustomUrl || '');
-  const [activeTab, setActiveTab] = useState<'presets' | 'custom'>('presets');
+  const [activeTab, setActiveTab] = useState<'presets' | 'custom'>(currentCustomUrl ? 'custom' : 'presets');
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(isOpen, dialogRef, onClose);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedIconId(currentIconId || 'layers');
+      setCustomUrl(currentCustomUrl || '');
+      setActiveTab(currentCustomUrl ? 'custom' : 'presets');
+    }
+  }, [isOpen, currentIconId, currentCustomUrl]);
 
   if (!isOpen) return null;
 
@@ -111,21 +123,49 @@ export const AppIconPickerModal: React.FC<AppIconPickerModalProps> = ({
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      notify.warning('Kích thước ảnh tối đa 2MB.');
+    if (file.size > 4 * 1024 * 1024) {
+      notify.warning('Kích thước ảnh gốc tối đa 4MB.');
       return;
     }
     const reader = new FileReader();
     reader.onload = (event) => {
-      const result = event.target?.result as string;
-      setCustomUrl(result);
-      setActiveTab('custom');
+      const rawDataUrl = event.target?.result as string;
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const MAX_DIM = 256;
+        let width = img.width;
+        let height = img.height;
+        if (width > MAX_DIM || height > MAX_DIM) {
+          if (width > height) {
+            height = Math.round((height * MAX_DIM) / width);
+            width = MAX_DIM;
+          } else {
+            width = Math.round((width * MAX_DIM) / height);
+            height = MAX_DIM;
+          }
+        }
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const pngUrl = canvas.toDataURL('image/png');
+          const compressed = pngUrl.length > 180000 ? canvas.toDataURL('image/jpeg', 0.85) : pngUrl;
+          setCustomUrl(compressed);
+          setActiveTab('custom');
+        }
+      };
+      img.onerror = () => {
+        notify.warning('Không thể đọc định dạng ảnh này.');
+      };
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
   };
 
   const handleSave = () => {
-    onSave(selectedIconId, activeTab === 'custom' ? customUrl : '');
+    onSave(selectedIconId, activeTab === 'custom' ? customUrl.trim() : '');
     onClose();
   };
 
@@ -156,9 +196,7 @@ export const AppIconPickerModal: React.FC<AppIconPickerModalProps> = ({
               <h3 className="text-base font-black text-slate-900 uppercase tracking-wide">
                 Cài Đặt Biểu Tượng Ứng Dụng
               </h3>
-              <p className="text-xs text-slate-500 font-medium mt-0.5">
-                Chọn biểu tượng đại diện cạnh tên WILMAR MARKETING CLV
-              </p>
+              
             </div>
           </div>
           <button
@@ -281,8 +319,8 @@ export const AppIconPickerModal: React.FC<AppIconPickerModalProps> = ({
                 <label className="flex flex-col items-center justify-center w-full h-24 border-2 border-slate-300 border-dashed rounded-xl cursor-pointer bg-white hover:bg-emerald-50/30 hover:border-emerald-400 transition-colors">
                   <div className="flex flex-col items-center justify-center pt-2 pb-2 text-center px-4">
                     <Upload className="w-5 h-5 mb-1 text-slate-400" />
-                    <p className="text-xs text-slate-600 font-semibold">Bấm để chọn ảnh logo vuông (PNG, JPG, SVG)</p>
-                    <p className="text-[10px] text-slate-400">Tối đa 2MB, tỷ lệ 1:1 tốt nhất</p>
+                    <p className="text-xs text-slate-600 font-semibold">Bấm để chọn ảnh logo ngang (PNG, JPG, SVG)</p>
+                    <p className="text-[10px] text-slate-400">Tối đa 2MB, nên dùng tỷ lệ 2.4:1 để hiển thị trọn vẹn</p>
                   </div>
                   <input type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />
                 </label>

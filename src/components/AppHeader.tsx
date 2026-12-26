@@ -11,11 +11,12 @@ import {
   ChevronDown,
   Hand,
 } from 'lucide-react';
-import { BaDinhSquareIllustration } from './NationalDay29Theme';
+import { useAppTheme } from '../theme/themeConfig';
+import { TetMiniLanternSVG } from './TetThemeAssets';
 
 export interface AppHeaderProps {
-  activeTab: 'trangchu' | 'doanhso' | 'kichhoat' | 'trungbay' | 'chamcong' | 'thidua' | 'tracuu' | 'taikhoan';
-  onOpenMobileMenu: () => void;
+  activeTab: 'trangchu' | 'doanhso' | 'kichhoat' | 'trungbay' | 'chamcong' | 'thidua' | 'tracking' | 'tracuu' | 'taikhoan';
+  onOpenMobileMenu: () => void; onOpenSalesSubmenu: () => void; isSalesSubmenuOpen: boolean;
   cycleStartDate: string;
   cycleEndDate: string;
   isSyncing: boolean;
@@ -28,10 +29,6 @@ export interface AppHeaderProps {
   onChangeCursorType: (type: 'default' | 'laser' | 'hand') => void;
   totalUnreadNotifications: number;
   onOpenNotificationCenter: () => void;
-  isNationalDayTheme: boolean;
-  onToggleNationalDayTheme: () => void;
-  nationalDayOpacity?: number;
-  nationalDayCustomBgUrl?: string;
   headerBgColor?: string;
   headerTextColor?: string;
   headerStylePreset?: string;
@@ -47,18 +44,19 @@ export interface AppHeaderProps {
 
 const TAB_TITLES: Record<string, { title: string }> = {
   trangchu: { title: 'Trang chủ' },
-  doanhso: { title: 'Số bán & doanh số' },
+    doanhso: { title: 'Số Bán' },
   kichhoat: { title: 'Kích hoạt' },
   trungbay: { title: 'Trưng bày' },
   thidua: { title: 'Thi đua' },
   chamcong: { title: 'Chấm công & dịch vụ' },
+  tracking: { title: 'Tracking' },
   tracuu: { title: 'Tồn kho' },
   taikhoan: { title: 'Tài khoản' },
 };
 
 export const AppHeader: React.FC<AppHeaderProps> = ({
   activeTab,
-  onOpenMobileMenu,
+  onOpenMobileMenu, onOpenSalesSubmenu, isSalesSubmenuOpen,
   cycleStartDate,
   cycleEndDate,
   isSyncing,
@@ -71,10 +69,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   onChangeCursorType,
   totalUnreadNotifications,
   onOpenNotificationCenter,
-  isNationalDayTheme,
-  onToggleNationalDayTheme,
-  nationalDayOpacity = 0.5,
-  nationalDayCustomBgUrl,
   headerBgColor,
   headerTextColor,
   headerStylePreset,
@@ -89,6 +83,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
 }) => {
   const [isCursorDropdownOpen, setIsCursorDropdownOpen] = useState(false);
   const [isUserDropdownOpen, setIsUserDropdownOpen] = useState(false);
+  const { isTetTheme } = useAppTheme();
 
   // Maintain --app-header-bottom dynamically for sticky table headers across the app
   useEffect(() => {
@@ -125,11 +120,18 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   }, []);
 
   const currentTabInfo = TAB_TITLES[activeTab] || { title: 'Trang chủ' };
+  const hasCustomHeaderTheme = Boolean(
+    headerBgColor || (headerStylePreset && headerStylePreset !== 'emerald_dark')
+  );
 
   return (
     <header
       id="app-main-header"
-      className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-xs transition-colors m-0 p-0 pt-[env(safe-area-inset-top,0px)]"
+      className={`sticky top-0 z-30 backdrop-blur-md border-b shadow-xs transition-colors m-0 p-0 pt-[env(safe-area-inset-top,0px)] ${
+        isTetTheme && !hasCustomHeaderTheme
+          ? 'bg-[#FFF9F4]/95 border-[#F0E3DB]'
+          : 'bg-white/95 border-slate-200/90'
+      }`}
       style={{
         backgroundColor: headerBgColor || undefined,
         backgroundImage:
@@ -146,20 +148,17 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             : undefined,
       }}
     >
-      {/* Background illustration if National Day Theme is active */}
-      <BaDinhSquareIllustration
-        enabled={isNationalDayTheme}
-        opacity={(nationalDayOpacity || 0.5) * 0.4}
-        customImageUrl={nationalDayCustomBgUrl}
-      />
-
       <div className="w-full px-3 sm:px-4 md:px-6 lg:px-8 py-2 md:py-3 flex items-center justify-between gap-2 sm:gap-3 relative z-10">
         {/* LEFT SECTION: Mobile Menu Trigger + Current Screen Title */}
         <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1">
           <button
             type="button"
             onClick={onOpenMobileMenu}
-            className="md:hidden mobile-header-icon-btn w-10 h-10 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300 flex items-center justify-center shrink-0 active:scale-95 transition-[background-color,border-color,color,transform] cursor-pointer shadow-xs"
+            className={`lg:hidden mobile-header-icon-btn w-10 h-10 rounded-xl bg-white border flex items-center justify-center shrink-0 active:scale-95 transition-[background-color,border-color,color,transform] cursor-pointer shadow-xs ${
+              isTetTheme
+                ? 'border-[#F0E3DB] text-[#202938] hover:bg-[#FFF3EC] hover:text-[#078D68] hover:border-[#D9B66F]'
+                : 'border-slate-200 text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-300'
+            }`}
             title="Mở menu phân hệ"
             aria-label="Mở menu phân hệ"
           >
@@ -167,7 +166,10 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           </button>
 
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              {isTetTheme && (
+                <TetMiniLanternSVG className="hidden sm:block w-4 h-5 shrink-0" />
+              )}
               <h1
                 style={{ color: headerTextColor || undefined }}
                 title={currentTabInfo.title}
@@ -176,10 +178,16 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                 }`}
               >
                 {currentTabInfo.title}
-              </h1>
+              </h1>{activeTab === 'doanhso' && <button type='button' onClick={onOpenSalesSubmenu} aria-label='Chọn phân hệ Số Bán' aria-haspopup='dialog' aria-expanded={isSalesSubmenuOpen} className='md:hidden -ml-1 inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600'><ChevronDown className='h-4 w-4' aria-hidden='true' /></button>}
+              {isTetTheme && !hasCustomHeaderTheme && (
+                <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FFF3EC] border border-[#D9B66F]/60 text-[10px] font-bold text-[#C93636] shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#C93636]" />
+                  <span>Xuân 2027</span>
+                </span>
+              )}
             </div>
             {activeEmployeeContext && activeEmployeeContext !== 'Tất cả' && (
-              <p className="md:hidden text-[10.5px] font-bold text-emerald-700 truncate mt-0.5 leading-tight">
+              <p className="text-[10.5px] sm:text-xs font-bold text-emerald-700 truncate mt-0.5 leading-tight">
                 Đang lọc: {activeEmployeeContext}
               </p>
             )}
@@ -302,25 +310,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
 
-          {/* 4. National Day 2/9 Theme Quick Toggle */}
-          <button
-            type="button"
-            onClick={onToggleNationalDayTheme}
-            className={`hidden sm:flex w-9 h-9 rounded-xl items-center justify-center transition-[background-color,border-color,color,transform] cursor-pointer select-none border active:scale-95 shadow-xs ${
-              isNationalDayTheme
-                ? 'bg-red-600 border-red-500 text-amber-300 shadow-sm ring-2 ring-red-400/30'
-                : 'bg-white border-slate-200 text-slate-600 hover:bg-red-50 hover:border-red-300'
-            }`}
-            title={isNationalDayTheme ? 'Đang bật hình nền Quốc khánh 2/9' : 'Bật hình nền Quốc khánh 2/9'}
-          >
-            <div className="w-5 h-3.5 rounded-xs overflow-hidden border border-amber-300 shadow-xs shrink-0 flex items-center justify-center bg-[#DA251D]">
-              <svg className="w-full h-full" viewBox="0 0 300 200" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect width="300" height="200" fill="#DA251D" />
-                <polygon points="150,40 163,82 207,82 171,108 185,150 150,124 115,150 129,108 93,82 137,82" fill="#FFFF00" />
-              </svg>
-            </div>
-          </button>
-
           {/* 5. Notification Center Bell Button */}
           <button
             type="button"
@@ -346,7 +335,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             <button
               type="button"
               onClick={() => setIsUserDropdownOpen((prev) => !prev)}
-              className="flex items-center justify-center gap-1.5 p-1 rounded-xl border border-slate-200/90 bg-slate-50 hover:bg-emerald-50/70 hover:border-emerald-300 transition-[background-color,border-color,color,transform] cursor-pointer select-none active:scale-95"
+              className="mobile-header-icon-btn flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 p-1 rounded-xl border border-slate-200/90 bg-slate-50 hover:bg-emerald-50/70 hover:border-emerald-300 transition-[background-color,border-color,color,transform] cursor-pointer select-none active:scale-95"
               title={`Tài khoản: ${userName}`}
               aria-label="Tài khoản"
             >

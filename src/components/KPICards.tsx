@@ -1,5 +1,7 @@
 import React from 'react';
 import { ChevronRight } from 'lucide-react';
+import { useAppTheme } from '../theme/themeConfig';
+import { TetCardAccent } from './TetThemeAssets';
 
 interface KPICardsProps {
   totalTarget: number;
@@ -10,61 +12,48 @@ interface KPICardsProps {
 /**
  * Biểu đồ dạng tròn (Circular Progress Gauge) hiển thị tỷ lệ hoàn thành
  */
-const CircularGauge = ({ rate, isOverachieved }: { rate: number; isOverachieved: boolean }) => {
-  const radius = 42;
-  const strokeWidth = 8;
+const CircularGauge = ({ rate }: { rate: number }) => {
+  const radius = 41;
+  const strokeWidth = 9;
   const circumference = 2 * Math.PI * radius;
   const clampedRate = Math.min(100, Math.max(0, rate));
-  const strokeDashoffset = circumference - (circumference * clampedRate) / 100;
-
-  const strokeColor =
-    rate >= 100
-      ? 'var(--accent-brand)'
-      : rate >= 90
-        ? 'var(--accent-teal)'
-        : 'var(--accent-danger)';
+  const achievedLength = (circumference * clampedRate) / 100;
 
   return (
-    <div className="relative flex flex-col items-center justify-center">
-      <svg className="w-24 h-24 sm:w-28 sm:h-28 transform -rotate-90" viewBox="0 0 100 100">
-        {/* Track circle */}
+    <div
+      className="relative flex items-center justify-center"
+      role="img"
+      aria-label={`Tỷ lệ đạt ${rate.toFixed(1)}%`}
+    >
+      <svg className="w-[124px] h-[124px] min-[390px]:w-[136px] min-[390px]:h-[136px] sm:w-32 sm:h-32 transform -rotate-90" viewBox="0 0 100 100">
+        {/* Remaining deficit circle (red) */}
         <circle
           cx="50"
           cy="50"
           r={radius}
           fill="none"
-          stroke="var(--bg-surface-muted)"
+          stroke="var(--accent-danger)"
           strokeWidth={strokeWidth}
         />
-        {/* Progress circle */}
-        <circle
-          cx="50"
-          cy="50"
-          r={radius}
-          fill="none"
-          stroke={strokeColor}
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={strokeDashoffset}
-          style={{ transition: 'stroke-dashoffset 0.5s ease-out' }}
-        />
+        {/* Achieved progress circle (green) */}
+        {clampedRate > 0 && (
+          <circle
+            cx="50"
+            cy="50"
+            r={radius}
+            fill="none"
+            stroke="var(--accent-brand)"
+            strokeWidth={strokeWidth}
+            strokeLinecap="butt"
+            strokeDasharray={`${achievedLength} ${circumference}`}
+            style={{ transition: 'stroke-dasharray 0.5s ease-out' }}
+          />
+        )}
       </svg>
       {/* Center content */}
-      <div className="absolute inset-0 flex flex-col items-center justify-center text-center select-none px-1">
-        <span className="text-base sm:text-lg font-bold font-tabular tabular-nums leading-none text-slate-900">
+      <div className="absolute inset-0 flex items-center justify-center text-center select-none px-2">
+        <span className="text-[22px] min-[390px]:text-2xl font-bold font-tabular tabular-nums leading-none text-slate-900">
           {rate.toFixed(1)}%
-        </span>
-        <span
-          className={`text-[11px] font-semibold mt-1 leading-none ${
-            isOverachieved
-              ? 'text-emerald-700'
-              : rate >= 90
-                ? 'text-teal-700'
-                : 'text-rose-600'
-          }`}
-        >
-          {isOverachieved ? 'Vượt' : rate >= 90 ? 'Đạt' : 'Chưa đạt'}
         </span>
       </div>
     </div>
@@ -76,6 +65,7 @@ export default function KPICards({
   totalActual,
   onOpenDetail
 }: KPICardsProps) {
+  const { isTetTheme } = useAppTheme();
   const formatVND = (value: number) => {
     const formatted = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(value);
     return formatted.replace(/\s+/g, '\u00a0');
@@ -91,9 +81,14 @@ export default function KPICards({
 
   return (
     <div id="kpi-cards-section" className="w-full mb-3 sm:mb-6">
-      <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5">
+      <div
+        className={`relative overflow-hidden bg-white rounded-xl border p-4 sm:p-5 ${
+          isTetTheme ? 'border-[#D9B66F]/55' : 'border-slate-200'
+        }`}
+      >
+        <TetCardAccent position="top-right" />
         {/* Header section with Title and Detail Action */}
-        <div className="flex items-center justify-between gap-2 sm:gap-4 mb-3 sm:mb-4 border-b border-slate-200 pb-3">
+        <div className="relative z-10 flex items-center justify-between gap-2 sm:gap-4 mb-3 sm:mb-4 border-b border-slate-200 pb-3">
           <div className="min-w-0">
             <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-tight truncate">
               Tiến độ doanh số
@@ -119,16 +114,16 @@ export default function KPICards({
         {/* Main KPI Summary Strip + Completion Gauge */}
         <div
           id="main-kpi-card"
-          className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-4 sm:gap-6 items-center"
+          className="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_auto] items-stretch sm:items-center"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+          <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 min-w-0 pr-3 sm:pr-6">
             {/* 1. Mục tiêu */}
-            <div className="py-2.5 sm:py-1 sm:pr-4 first:pt-0 sm:first:pt-1 min-w-0">
-              <div className="text-slate-500 text-xs font-medium select-none mb-1">
+            <div className="py-2 first:pt-0 sm:py-1 sm:first:pt-1 sm:pr-4 min-w-0">
+              <div className="text-slate-500 text-xs font-medium select-none mb-0.5 sm:mb-1">
                 Mục tiêu
               </div>
               <div
-                className="text-base lg:text-lg font-bold text-slate-900 font-tabular tabular-nums leading-snug break-words"
+                className="text-[13px] min-[390px]:text-[15px] sm:text-base lg:text-lg font-bold text-slate-900 font-tabular tabular-nums leading-snug break-words"
                 title={formatVND(totalTarget)}
               >
                 {formatVND(totalTarget)}
@@ -136,12 +131,12 @@ export default function KPICards({
             </div>
 
             {/* 2. Thực hiện */}
-            <div className="py-2.5 sm:py-1 sm:px-4 min-w-0">
-              <div className="text-slate-600 text-xs font-medium select-none mb-1">
+            <div className="py-2 sm:py-1 sm:px-4 min-w-0">
+              <div className="text-slate-600 text-xs font-medium select-none mb-0.5 sm:mb-1">
                 Thực hiện
               </div>
               <div
-                className="text-base lg:text-lg font-bold text-teal-700 font-tabular tabular-nums leading-snug break-words"
+                className="text-[13px] min-[390px]:text-[15px] sm:text-base lg:text-lg font-bold text-teal-700 font-tabular tabular-nums leading-snug break-words"
                 title={formatVND(totalActual)}
               >
                 {formatVND(totalActual)}
@@ -149,16 +144,16 @@ export default function KPICards({
             </div>
 
             {/* 3. Vượt / Còn thiếu */}
-            <div className="py-2.5 sm:py-1 sm:pl-4 last:pb-0 sm:last:pb-1 min-w-0">
+            <div className="py-2 last:pb-0 sm:py-1 sm:last:pb-1 sm:pl-4 min-w-0">
               <div
-                className={`text-xs font-medium select-none mb-1 ${
+                className={`text-xs font-medium select-none mb-0.5 sm:mb-1 ${
                   isOverachieved ? 'text-emerald-800' : 'text-rose-700'
                 }`}
               >
                 {isOverachieved ? 'Vượt' : 'Còn thiếu'}
               </div>
               <div
-                className={`text-base lg:text-lg font-bold font-tabular tabular-nums leading-snug break-words ${
+                className={`text-[13px] min-[390px]:text-[15px] sm:text-base lg:text-lg font-bold font-tabular tabular-nums leading-snug break-words ${
                   isOverachieved ? 'text-emerald-700' : 'text-rose-600'
                 }`}
                 title={isOverachieved ? `+${formatVND(difference)}` : `-${formatVND(deficit)}`}
@@ -169,11 +164,8 @@ export default function KPICards({
           </div>
 
           {/* Tỷ lệ đạt */}
-          <div className="flex flex-col items-center justify-center pt-3 sm:pt-0 sm:pl-6 border-t sm:border-t-0 sm:border-l border-slate-200">
-            <div className="text-xs font-medium text-slate-500 select-none mb-1.5 text-center">
-              Tỷ lệ đạt
-            </div>
-            <CircularGauge rate={completionRate} isOverachieved={isOverachieved} />
+          <div className="flex items-center justify-center pl-3 sm:pl-6 border-l border-slate-200 min-w-0">
+            <CircularGauge rate={completionRate} />
           </div>
         </div>
       </div>

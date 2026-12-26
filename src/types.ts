@@ -1,4 +1,4 @@
-export type UserRole = 'manager' | 'employee' | 'MKT Sup' | 'OM' | 'Saleman' | 'Admin' | 'Nhân viên';
+export type UserRole = 'manager' | 'employee' | 'MKT Sup' | 'OM' | 'Saleman' | 'Admin' | 'Nhân viên' | 'Giám Sát' | 'Giám Sát Thị Trường';
 
 export interface UserProfile {
   name: string;

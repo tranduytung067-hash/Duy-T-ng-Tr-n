@@ -8,8 +8,12 @@ import {
   collection, 
   getDocFromServer,
   getDocsFromServer,
+  query,
+  limit,
   handleFirestoreError, 
-  OperationType 
+  OperationType,
+  isFirestoreQuotaExhausted,
+  isFirestoreQuotaExceededError
 } from '../firebase';
 import { CompetitionProgramConfig, CompetitionProgramLog } from '../types';
 
@@ -278,12 +282,28 @@ function normalizeProgramDoc(id: string, data: any): CompetitionProgramConfig {
 }
 
 function sortProgramsList(list: CompetitionProgramConfig[]): CompetitionProgramConfig[] {
-  return [...list].sort((a, b) => {
+  const dedupedMap = new Map<string, CompetitionProgramConfig>();
+  for (const item of list) {
+    if (item && item.id) {
+      dedupedMap.set(item.id, item);
+    }
+  }
+  return Array.from(dedupedMap.values()).sort((a, b) => {
     const orderA = DEFAULT_ORDER_MAP.has(a.id) ? DEFAULT_ORDER_MAP.get(a.id)! : 999;
     const orderB = DEFAULT_ORDER_MAP.has(b.id) ? DEFAULT_ORDER_MAP.get(b.id)! : 999;
     if (orderA !== orderB) return orderA - orderB;
     return (a.updatedAt || '').localeCompare(b.updatedAt || '');
   });
+}
+
+function stripUndefinedFields<T extends Record<string, any>>(obj: T): T {
+  const result: Record<string, any> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      result[k] = v;
+    }
+  }
+  return result as T;
 }
 
 export function getCachedCompetitionPrograms(): CompetitionProgramConfig[] {
@@ -382,7 +402,7 @@ function reconcileWithCacheIfFromCache(
 
 // Helper: Seed initial default programs ONLY when server explicitly confirms collection & meta are empty
 export async function seedDefaultProgramsIfEmpty() {
-  if (isSeedingInProgress || hasAttemptedServerSeed) return;
+  if (isSeedingInProgress || hasAttemptedServerSeed || isFirestoreQuotaExhausted()) return;
   isSeedingInProgress = true;
   try {
     // 1. Check sentinel doc on server to ensure we never re-seed an already initialized workspace
@@ -394,11 +414,10 @@ export async function seedDefaultProgramsIfEmpty() {
     }
 
     // 2. Verify collection is truly empty on the authoritative server (never rely on offline cache)
-    const serverSnap = await getDocsFromServer(collection(db, 'competition_programs'));
+    const serverSnap = await getDocsFromServer(query(collection(db, 'competition_programs'), limit(100)));
     hasAttemptedServerSeed = true;
 
     if (serverSnap.empty) {
-      console.log('Server competition_programs empty. Seeding defaults once...');
       const now = new Date().toISOString();
       for (const prog of DEFAULT_COMPETITION_PROGRAMS) {
         await setDoc(doc(db, 'competition_programs', prog.id), {
@@ -432,8 +451,10 @@ export async function seedDefaultProgramsIfEmpty() {
       );
     }
   } catch (err) {
+    if (isFirestoreQuotaExceededError(err)) {
+      handleFirestoreError(err, OperationType.GET, 'competition_programs');
+    }
     // Network/offline/permission issue: NEVER write defaults when server reachability cannot be verified
-    console.warn('Bỏ qua kiểm tra seed mặc định do chưa kết nối được máy chủ Firestore:', err);
   } finally {
     isSeedingInProgress = false;
   }
@@ -441,8 +462,11 @@ export async function seedDefaultProgramsIfEmpty() {
 
 // Fetch authoritative competition programs directly from Firestore server (bypassing stale cache)
 export async function syncCompetitionProgramsFromServer(): Promise<CompetitionProgramConfig[] | null> {
+  if (isFirestoreQuotaExhausted()) {
+    return sharedPrograms.length > 0 ? sharedPrograms : getCachedCompetitionPrograms();
+  }
   try {
-    const serverSnap = await getDocsFromServer(collection(db, 'competition_programs'));
+    const serverSnap = await getDocsFromServer(query(collection(db, 'competition_programs'), limit(100)));
     if (!serverSnap.empty) {
       const list: CompetitionProgramConfig[] = [];
       serverSnap.forEach((d) => {
@@ -453,13 +477,15 @@ export async function syncCompetitionProgramsFromServer(): Promise<CompetitionPr
     }
     return null;
   } catch (err) {
-    console.warn('Không thể đồng bộ trực tiếp từ server competition_programs:', err);
+    handleFirestoreError(err, OperationType.LIST, 'competition_programs');
     return null;
   }
 }
 
 const handleOnlineSync = () => {
-  syncCompetitionProgramsFromServer();
+  if (!isFirestoreQuotaExhausted()) {
+    syncCompetitionProgramsFromServer();
+  }
 };
 
 const handleStorageSync = (e: StorageEvent) => {
@@ -480,7 +506,7 @@ const handleStorageSync = (e: StorageEvent) => {
 };
 
 function ensureSharedFirestoreListener() {
-  if (activeFirestoreUnsub) return;
+  if (activeFirestoreUnsub || isFirestoreQuotaExhausted()) return;
   const path = 'competition_programs';
 
   if (typeof window !== 'undefined') {
@@ -495,7 +521,7 @@ function ensureSharedFirestoreListener() {
   }
 
   activeFirestoreUnsub = onSnapshot(
-    collection(db, path),
+    query(collection(db, path), limit(100)),
     (snapshot) => {
       if (!snapshot.empty) {
         const list: CompetitionProgramConfig[] = [];
@@ -516,21 +542,17 @@ function ensureSharedFirestoreListener() {
             } catch {}
           });
         }
-        // 2. Only check/seed via authoritative getDocsFromServer (which safely aborts if offline)
-        if (!snapshot.metadata.fromCache) {
+        if (!snapshot.metadata.fromCache && !isFirestoreQuotaExhausted()) {
           seedDefaultProgramsIfEmpty();
-        } else {
-          // Verify with server when possible rather than trusting empty local snapshot
-          syncCompetitionProgramsFromServer().then((serverRes) => {
-            if (!serverRes) {
-              seedDefaultProgramsIfEmpty();
-            }
-          });
         }
       }
     },
     (err) => {
       handleFirestoreError(err, OperationType.LIST, path);
+      if (isFirestoreQuotaExceededError(err) && activeFirestoreUnsub) {
+        activeFirestoreUnsub();
+        activeFirestoreUnsub = null;
+      }
       // CRITICAL FIX: On Firestore error / offline / quota limit:
       // NEVER emit DEFAULT_COMPETITION_PROGRAMS and NEVER overwrite localStorage!
       // Preserve existing state or cached snapshot safely.
@@ -602,7 +624,7 @@ export async function saveCompetitionProgram(
   const isArchived = program.isArchived === true;
   const isActive = isArchived ? false : program.isActive === true;
 
-  const payload: CompetitionProgramConfig = {
+  const payload: CompetitionProgramConfig = stripUndefinedFields({
     ...program,
     isActive,
     isArchived,
@@ -610,7 +632,7 @@ export async function saveCompetitionProgram(
     updatedAt: now,
     statusUpdatedBy: performerName,
     statusUpdatedAt: now
-  };
+  });
 
   // Optimistic update across shared store + localStorage
   const currentList = getLocalCompetitionProgramsSnapshot();
@@ -841,8 +863,12 @@ export async function resetAllProgramsToDefaults(performerName: string) {
 
 // Subscribe to audit logs for supervisors
 export function subscribeCompetitionLogs(callback: (logs: CompetitionProgramLog[]) => void, maxCount = 50) {
+  if (isFirestoreQuotaExhausted()) {
+    callback([]);
+    return () => {};
+  }
   const path = 'competition_program_logs';
-  return onSnapshot(collection(db, path), (snapshot) => {
+  return onSnapshot(query(collection(db, path), limit(maxCount)), (snapshot) => {
     if (!snapshot.empty) {
       const logs: CompetitionProgramLog[] = [];
       snapshot.forEach((d) => {

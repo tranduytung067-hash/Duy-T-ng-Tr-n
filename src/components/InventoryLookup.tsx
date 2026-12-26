@@ -4,6 +4,8 @@ import { toPng, toBlob } from 'html-to-image';
 import { InventoryItem, ThiDuaBlock } from '../types';
 import { fetchInventorySheetData, fetchThiDuaSheetData, generateMockThiDuaData } from '../utils/sheetParser';
 import { useDialogFocus } from '../utils/useDialogFocus';
+import { useAppTheme } from '../theme/themeConfig';
+import { TetCardAccent } from './TetThemeAssets';
 
 interface InventoryLookupProps {
   sheetId: string;
@@ -103,7 +105,7 @@ export const getFormattedEmpThiDuaRow = (
       { label: 'Bột Gạo (Thùng)', col: 'J', value: row['J'] || row['Bột Gạo'] || '-' },
       { label: 'Chỉ Tiêu MCC (Tấn)', col: 'K', value: row['K'] || row['Chỉ Tiêu MCC'] || '-' },
       { label: 'Thực Hiện (Tấn)', col: 'L', value: row['L'] || row['Thực Hiện'] || '-' },
-      { label: '% Hoàn Thành', col: 'M', value: row['M'] || row['% Hoàn Thành'] || '-' },
+      { label: 'Hoàn Thành', col: 'M', value: row['M'] || row['% Hoàn Thành'] || '-' },
       { label: 'Thưởng', col: 'N', value: row['N'] || row['Thưởng'] || '-' },
     ];
   }
@@ -159,7 +161,7 @@ export const getFormattedEmpThiDuaRow = (
       { label: 'Nhân Viên', col: 'AX', value: row['AX'] || row['Nhân Viên'] || row['Tên Nhân Viên'] || '-' },
       { label: 'Chỉ Tiêu', col: 'AY', value: row['AY'] || row['Chỉ Tiêu'] || '-' },
       { label: 'Thực Hiện', col: 'AZ', value: row['AZ'] || row['Thực Hiện'] || '-' },
-      { label: '% Hoàn Thành', col: 'BA', value: row['BA'] || row['% Hoàn Thành'] || '-' },
+      { label: 'Hoàn Thành', col: 'BA', value: row['BA'] || row['% Hoàn Thành'] || '-' },
       { label: 'Xét Thưởng', col: 'BB', value: row['BB'] || row['Xét Thưởng'] || '-' },
       { label: 'Tiền Thưởng', col: 'BC', value: row['BC'] || row['Tiền Thưởng'] || '-' },
     ];
@@ -176,7 +178,7 @@ export const getFormattedEmpThiDuaRow = (
       { label: 'Nhân Viên', col: 'BE', value: row['BE'] || row['Nhân Viên'] || row['Tên Nhân Viên'] || '-' },
       { label: 'Chỉ Tiêu', col: 'BF', value: rawBF },
       { label: 'Thực Hiện', col: 'BG', value: rawBG },
-      { label: '% Hoàn Thành', col: 'PCT', value: pct },
+      { label: 'Hoàn Thành', col: 'PCT', value: pct },
       { label: 'Xét Thưởng', col: 'BH', value: row['BH'] || row['Xét Thưởng'] || '-' },
       { label: 'Tiền Thưởng', col: 'BI', value: row['BI'] || row['Tiền Thưởng'] || '-' },
     ];
@@ -317,6 +319,7 @@ export const matchInventoryQuery = (item: InventoryItem, query: string): boolean
 };
 
 export default function InventoryLookup({ sheetId, syncKey, currentUser }: InventoryLookupProps) {
+  const { isTetTheme } = useAppTheme();
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [thiDuaBlocks, setThiDuaBlocks] = useState<ThiDuaBlock[]>([]);
   const [selectedThiDuaIdx, setSelectedThiDuaIdx] = useState<number>(0);
@@ -657,19 +660,22 @@ export default function InventoryLookup({ sheetId, syncKey, currentUser }: Inven
   return (
     <div className="space-y-3.5 sm:space-y-5">
       {/* HEADER BANNER */}
-      <div className="bg-white rounded-2xl p-3 sm:p-4 text-slate-800 shadow-xs border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
-        <div className="flex items-center justify-between gap-2.5">
+      <div className={`relative overflow-hidden bg-white rounded-2xl p-3 sm:p-4 text-slate-800 border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4 ${
+        isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]' : 'border-slate-200 shadow-xs'
+      }`}>
+        <TetCardAccent />
+        <div className="flex items-center justify-between gap-2.5 relative z-10">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-teal-50 text-teal-600 border border-teal-100 flex items-center justify-center shrink-0">
+            <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+              isTetTheme ? 'bg-[#FFF3EC] text-[#078D68] border-[#D9B66F]/60' : 'bg-teal-50 text-teal-600 border-teal-100'
+            }`}>
               <Search className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <div className="min-w-0">
               <h1 className="text-sm sm:text-xl font-extrabold tracking-tight text-slate-900 truncate">
                 Tra Cứu Tồn Kho Sản Phẩm
               </h1>
-              <p className="text-[11px] sm:text-xs text-emerald-700 font-semibold">
-                Dữ liệu trực tuyến
-              </p>
+              
             </div>
           </div>
 
@@ -684,7 +690,7 @@ export default function InventoryLookup({ sheetId, syncKey, currentUser }: Inven
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 relative z-10">
           <button
             type="button"
             onClick={loadData}
@@ -695,7 +701,9 @@ export default function InventoryLookup({ sheetId, syncKey, currentUser }: Inven
             <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
           </button>
 
-          <div className="bg-slate-100 p-0.5 sm:p-1 rounded-xl border border-slate-200/80 grid grid-cols-2 sm:flex items-center text-xs font-semibold w-full sm:w-auto">
+          <div className={`p-0.5 sm:p-1 rounded-xl border grid grid-cols-2 sm:flex items-center text-xs font-semibold w-full sm:w-auto ${
+            isTetTheme ? 'bg-[#FFF3EC] border-[#D9B66F]/45' : 'bg-slate-100 border-slate-200/80'
+          }`}>
             <button
               type="button"
               onClick={() => setViewMode('chat')}
@@ -738,7 +746,9 @@ export default function InventoryLookup({ sheetId, syncKey, currentUser }: Inven
 
       {/* QUICK SUMMARY CARDS */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
-        <div className="bg-white p-2.5 sm:p-3.5 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between gap-2">
+        <div className={`bg-white p-2.5 sm:p-3.5 rounded-xl border shadow-2xs flex items-center justify-between gap-2 ${
+          isTetTheme ? 'border-[#D9B66F]/50' : 'border-slate-200'
+        }`}>
           <div className="min-w-0">
             <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider truncate">Tổng SKU Tồn</p>
             <p className="text-base sm:text-lg font-black text-slate-800 mt-0.5 font-tabular">{items.length}</p>
@@ -748,7 +758,9 @@ export default function InventoryLookup({ sheetId, syncKey, currentUser }: Inven
           </div>
         </div>
 
-        <div className="bg-white p-2.5 sm:p-3.5 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between gap-2">
+        <div className={`bg-white p-2.5 sm:p-3.5 rounded-xl border shadow-2xs flex items-center justify-between gap-2 ${
+          isTetTheme ? 'border-[#D9B66F]/50' : 'border-slate-200'
+        }`}>
           <div className="min-w-0">
             <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider truncate">Tổng Thùng</p>
             <p className="text-base sm:text-lg font-black text-emerald-700 mt-0.5 font-tabular">{totalThung.toLocaleString()}</p>
@@ -758,7 +770,9 @@ export default function InventoryLookup({ sheetId, syncKey, currentUser }: Inven
           </div>
         </div>
 
-        <div className="bg-white p-2.5 sm:p-3.5 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between gap-2">
+        <div className={`bg-white p-2.5 sm:p-3.5 rounded-xl border shadow-2xs flex items-center justify-between gap-2 ${
+          isTetTheme ? 'border-[#D9B66F]/50' : 'border-slate-200'
+        }`}>
           <div className="min-w-0">
             <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider truncate">Tổng Lẻ</p>
             <p className="text-base sm:text-lg font-black text-sky-700 mt-0.5 font-tabular">{totalLe.toLocaleString()}</p>
@@ -768,7 +782,9 @@ export default function InventoryLookup({ sheetId, syncKey, currentUser }: Inven
           </div>
         </div>
 
-        <div className="bg-white p-2.5 sm:p-3.5 rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between gap-2">
+        <div className={`bg-white p-2.5 sm:p-3.5 rounded-xl border shadow-2xs flex items-center justify-between gap-2 ${
+          isTetTheme ? 'border-[#D9B66F]/50' : 'border-slate-200'
+        }`}>
           <div className="min-w-0">
             <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider truncate">Giá Trị Tồn</p>
             <p className="text-sm sm:text-lg font-black text-amber-700 mt-0.5 font-tabular truncate">{formatCurrency(totalInventoryValue)}</p>
@@ -781,11 +797,17 @@ export default function InventoryLookup({ sheetId, syncKey, currentUser }: Inven
 
       {/* CHATBOT VIEW */}
       {viewMode === 'chat' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col h-[calc(100dvh-280px)] min-h-[380px] sm:h-[600px]">
+        <div className={`bg-white rounded-2xl border overflow-hidden flex flex-col h-[calc(100dvh-280px)] min-h-[380px] sm:h-[600px] ${
+          isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]' : 'border-slate-200 shadow-xs'
+        }`}>
           {/* CHATBOT HEADER */}
-          <div className="p-3.5 sm:p-4 bg-white text-slate-900 flex items-center justify-between border-b border-slate-200">
+          <div className={`p-3.5 sm:p-4 bg-white text-slate-900 flex items-center justify-between border-b ${
+            isTetTheme ? 'border-[#F0E3DB]' : 'border-slate-200'
+          }`}>
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
+              <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                isTetTheme ? 'bg-[#FFF3EC] border-[#D9B66F]/60 text-[#078D68]' : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+              }`}>
                 <Bot className="w-5 h-5" />
               </div>
               <div>
@@ -797,7 +819,7 @@ export default function InventoryLookup({ sheetId, syncKey, currentUser }: Inven
           </div>
 
           {/* CHAT MESSAGES BODY */}
-          <div className="flex-1 p-4 overflow-y-auto space-y-4 bg-slate-50/50">
+          <div className={`flex-1 p-4 overflow-y-auto space-y-4 ${isTetTheme ? 'bg-[#FFF9F4]/60' : 'bg-slate-50/50'}`}>
             {messages.map((msg) => (
               <div
                 key={msg.id}
@@ -914,15 +936,15 @@ export default function InventoryLookup({ sheetId, syncKey, currentUser }: Inven
                               </div>
 
                               <div className="overflow-x-auto mt-2">
-                                <table className="w-full text-[11px] text-left">
+                                <table className="app-data-table w-full text-[11px] text-left">
                                   <thead>
-                                    <tr className="text-slate-600 border-b border-slate-200 font-bold">
+                                    <tr className="bg-slate-50 text-slate-700 border-b border-slate-200 font-bold text-xs">
                                       {blk.headers.slice(0, 5).map((h, hIdx) => (
-                                        <th key={hIdx} className="py-1 px-1.5 whitespace-nowrap">{h}</th>
+                                        <th key={hIdx} className="py-1.5 px-1.5 whitespace-nowrap">{h}</th>
                                       ))}
                                     </tr>
                                   </thead>
-                                  <tbody className="divide-y divide-slate-200">
+                                  <tbody className="divide-y divide-slate-200 text-[11px]">
                                     {blk.rows.slice(0, 6).map((r, rIdx) => (
                                       <tr key={rIdx} className="hover:bg-white">
                                         {blk.headers.slice(0, 5).map((h, hIdx) => (
@@ -1077,8 +1099,12 @@ export default function InventoryLookup({ sheetId, syncKey, currentUser }: Inven
 
       {/* DATA TABLE VIEW */}
       {viewMode === 'table' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100">
+        <div className={`bg-white rounded-2xl border shadow-sm p-4 space-y-4 ${
+          isTetTheme ? 'border-[#D9B66F]/55' : 'border-slate-200'
+        }`}>
+          <div className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b ${
+            isTetTheme ? 'border-[#F0E3DB]' : 'border-slate-100'
+          }`}>
             <div className="relative flex-1 max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -1091,10 +1117,12 @@ export default function InventoryLookup({ sheetId, syncKey, currentUser }: Inven
             </div>
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full text-xs text-slate-700 text-left">
+          <div className={`overflow-x-auto rounded-xl border ${isTetTheme ? 'border-[#D9B66F]/50' : 'border-slate-200'}`}>
+            <table className="app-data-table w-full text-[11px] md:text-xs text-slate-700 text-left">
               <thead>
-                <tr className="bg-slate-50 text-slate-700 border-b border-slate-200 font-bold uppercase tracking-wider text-[11px]">
+                <tr className={`text-slate-700 border-b font-bold text-xs md:text-[13px] lg:text-sm ${
+                  isTetTheme ? 'bg-[#FFF3EC]/85 border-[#F0E3DB]' : 'bg-slate-50 border-slate-200'
+                }`}>
                   <th className="py-3 px-3 text-center w-12">STT</th>
                   <th className="py-3 px-4 text-center">Mã CDS</th>
                   <th className="py-3 px-4">Tên Sản Phẩm</th>
@@ -1105,7 +1133,7 @@ export default function InventoryLookup({ sheetId, syncKey, currentUser }: Inven
                   <th className="py-3 px-4 text-center">Trạng Thái</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 bg-white">
+              <tbody className="divide-y divide-slate-200 bg-white text-[11px] md:text-xs">
                 {filteredTableItems.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-8 text-center text-slate-400 italic">

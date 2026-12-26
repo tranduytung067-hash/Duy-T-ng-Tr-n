@@ -2,6 +2,7 @@ import React from 'react';
 import { ChevronRight, ChevronDown, Eye, CheckCircle2, AlertCircle } from 'lucide-react';
 import { formatValue } from '../utils/formatters';
 import { SectorIconCircle, SectorIconConfig } from './SectorIconPickerModal';
+import { useAppTheme } from '../theme/themeConfig';
 
 export interface SalesProgressCardProps {
   key?: React.Key;
@@ -57,6 +58,7 @@ export const SalesProgressCard: React.FC<SalesProgressCardProps> = ({
   customIconMap,
   onEditIcon,
 }) => {
+  const { isTetTheme } = useAppTheme();
   const achieved = completionRate >= 100;
   const vuot = Math.max(0, actual - target);
   const thieu = Math.max(0, conThieu > 0 ? conThieu : target - actual);
@@ -66,13 +68,13 @@ export const SalesProgressCard: React.FC<SalesProgressCardProps> = ({
   // 90–99.9% -> màu cam
   // <90% -> màu đỏ/cam đậm
   const barColor = completionRate >= 100
-    ? 'bg-teal-500'
+    ? 'bg-[#078D68]'
     : completionRate >= 90
       ? 'bg-amber-500'
       : 'bg-rose-500';
 
   const rateColor = completionRate >= 100
-    ? 'text-teal-600'
+    ? 'text-[#078D68]'
     : completionRate >= 90
       ? 'text-amber-600'
       : 'text-rose-600';
@@ -85,8 +87,10 @@ export const SalesProgressCard: React.FC<SalesProgressCardProps> = ({
         isClickable ? 'cursor-pointer hover:border-emerald-400 hover:shadow-md active:scale-[0.99]' : ''
       } ${
         isExpanded
-          ? 'border-emerald-500 ring-2 ring-emerald-500/20 shadow-md bg-emerald-50/15'
-          : 'border-slate-200 shadow-2xs'
+          ? 'border-[#078D68] ring-2 ring-emerald-500/20 shadow-md bg-emerald-50/15'
+          : isTetTheme
+            ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]'
+            : 'border-slate-200 shadow-2xs'
       } ${
         isHighlighted ? 'bg-yellow-50/50 border-yellow-300' : isHeader ? 'bg-indigo-50/40 border-indigo-200' : ''
       }`}
@@ -201,7 +205,7 @@ export const SalesProgressCard: React.FC<SalesProgressCardProps> = ({
       </div>
 
       {/* HÀNG 3: Progress Bar ngang */}
-      <div className="w-full bg-slate-100 h-2.5 sm:h-3 rounded-full overflow-hidden border border-slate-200/90 p-0.5">
+      <div className={`w-full h-2.5 sm:h-3 rounded-full overflow-hidden border p-0.5 ${isTetTheme ? 'bg-[#FFF3EC] border-[#F0E3DB]' : 'bg-slate-100 border-slate-200/90'}`}>
         <div
           className={`h-full rounded-full transition-all duration-500 ${barColor}`}
           style={{ width: `${Math.min(100, Math.max(0, completionRate))}%` }}

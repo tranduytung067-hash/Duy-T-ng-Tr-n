@@ -16,25 +16,37 @@ import {
   AlertCircle,
   Copy,
   Phone,
-  MessageSquare
+  MessageSquare,
+  Calendar,
+  SlidersHorizontal
 } from 'lucide-react';
 import { UserPermission, EmployeeTargetRow } from '../types';
 import { saveUserPermissionToFirestore, deleteUserPermissionFromFirestore } from '../firebase';
 import { notify } from '../utils/notify';
+import { formatDateToVN, getCycleMetrics, getCycleNameFromStartDate } from '../utils/cycleHelper';
+import { useAppTheme } from '../theme/themeConfig';
+import { TetCardAccent } from './TetThemeAssets';
 
 interface AccountManagerProps {
   permissions: UserPermission[];
   setPermissions: React.Dispatch<React.SetStateAction<UserPermission[]>>;
   employees: EmployeeTargetRow[];
   currentUserEmail?: string;
+  cycleStartDate?: string;
+  cycleEndDate?: string;
+  onOpenCycleModal?: () => void;
 }
 
 export default function AccountManager({ 
   permissions, 
   setPermissions, 
   employees,
-  currentUserEmail
+  currentUserEmail,
+  cycleStartDate,
+  cycleEndDate,
+  onOpenCycleModal,
 }: AccountManagerProps) {
+  const { isTetTheme } = useAppTheme();
   // Account List & Search states
   const [searchTerm, setSearchTerm] = useState('');
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
@@ -213,19 +225,77 @@ export default function AccountManager({
     p.role.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
+  const cycleMetrics = getCycleMetrics(cycleStartDate, cycleEndDate);
+  const cycleName = getCycleNameFromStartDate(cycleMetrics.startDate, cycleMetrics.endDate);
+
   return (
-    <div className="app-surface p-5 space-y-5 text-left">
+    <div className="space-y-5">
+      {/* Supervisor System Sales Cycle Config Banner */}
+      {onOpenCycleModal && (
+        <div className={`relative overflow-hidden app-surface p-4 sm:p-5 border ${
+          isTetTheme
+            ? 'border-[#D9B66F]/65 bg-gradient-to-r from-[#FFF3EC] via-white to-white shadow-[0_2px_10px_rgba(217,182,111,0.08)]'
+            : 'border-emerald-200/90 bg-gradient-to-r from-emerald-50/60 via-white to-white'
+        }`}>
+          <TetCardAccent />
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 relative z-10">
+            <div className="flex items-start sm:items-center gap-3">
+              <div className={`w-10 h-10 rounded-xl text-white flex items-center justify-center shrink-0 ${
+                isTetTheme ? 'bg-[#078D68] border border-[#D9B66F]' : 'bg-emerald-600'
+              }`}>
+                <Calendar className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-extrabold uppercase tracking-wide text-slate-900">
+                    Cài Đặt Chu Kỳ Bán Hàng ({cycleName})
+                  </h3>
+                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                    isTetTheme ? 'bg-[#FFF3EC] text-[#078D68] border border-[#D9B66F]/60' : 'bg-emerald-100 text-emerald-800'
+                  }`}>
+                    Đồng bộ toàn hệ thống
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 mt-1 font-tabular">
+                  Từ <strong className="text-slate-900">{formatDateToVN(cycleMetrics.startDate)}</strong> đến{' '}
+                  <strong className="text-slate-900">{formatDateToVN(cycleMetrics.endDate)}</strong>
+                  <span className="mx-1.5" aria-hidden="true">·</span>
+                  Tổng <strong className="text-slate-900">{cycleMetrics.totalWorkDays}</strong> ngày làm việc (trừ CN)
+                  <span className="mx-1.5" aria-hidden="true">·</span>
+                  Còn <strong className="text-emerald-700">{cycleMetrics.remainingWorkDays}</strong> ngày làm việc
+                  <span className="mx-1.5" aria-hidden="true">·</span>
+                  Tiến độ thời gian:{' '}
+                  <strong className="text-emerald-700">
+                    {cycleMetrics.percentage}% ({cycleMetrics.currentDayNum}/{cycleMetrics.totalDays} ngày)
+                  </strong>
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenCycleModal}
+              className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0 self-start lg:self-auto"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Chỉnh sửa ngày chu kỳ</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className={`app-surface p-5 space-y-5 text-left ${isTetTheme ? 'border-[#D9B66F]/55' : ''}`}>
       
       {/* Title block */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div className={`flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b pb-4 ${
+        isTetTheme ? 'border-[#F0E3DB]' : 'border-slate-200'
+      }`}>
         <div className="space-y-1">
           <h3 className="text-base font-extrabold uppercase tracking-wide flex items-center gap-2 text-slate-900">
-            <Users className="w-5 h-5 text-emerald-600" />
+            <Users className={`w-5 h-5 ${isTetTheme ? 'text-[#078D68]' : 'text-emerald-600'}`} />
             <span>Quản Lý Tài Khoản Nhân Viên</span>
           </h3>
-          <p className="text-xs text-slate-600 font-medium">
-            Điều chỉnh, cập nhật mật khẩu, thêm mới và phân cấp quyền Admin, Điều Hành (OM) hay Nhân viên bán hàng.
-          </p>
+          
         </div>
         
         <div>
@@ -235,31 +305,31 @@ export default function AccountManager({
             className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer"
           >
             <UserPlus className="w-4 h-4" />
-            THÊM TÀI KHOẢN MỚI
+            Thêm Tài Khoản Mới
           </button>
         </div>
       </div>
 
       {/* Statistics overview cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+        <div className={`border rounded-xl p-3.5 ${isTetTheme ? 'bg-[#FFF9F4] border-[#D9B66F]/45' : 'bg-slate-50 border-slate-200'}`}>
           <span className="text-[10.5px] text-slate-600 block uppercase font-bold tracking-wide">Tổng Tài Khoản</span>
           <span className="text-2xl font-mono font-extrabold text-slate-900 tabular-nums">{permissions.length}</span>
         </div>
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+        <div className={`border rounded-xl p-3.5 ${isTetTheme ? 'bg-[#FFF9F4] border-[#D9B66F]/45' : 'bg-slate-50 border-slate-200'}`}>
           <span className="text-[10.5px] text-slate-600 block uppercase font-bold tracking-wide">Giám Sát Thị Trường</span>
           <span className="text-2xl font-mono font-extrabold text-indigo-700 tabular-nums">
             {permissions.filter(p => p.role === 'Admin').length}
           </span>
         </div>
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+        <div className={`border rounded-xl p-3.5 ${isTetTheme ? 'bg-[#FFF9F4] border-[#D9B66F]/45' : 'bg-slate-50 border-slate-200'}`}>
           <span className="text-[10.5px] text-slate-600 block uppercase font-bold tracking-wide">Điều hành (OM)</span>
           <span className="text-2xl font-mono font-extrabold text-amber-700 tabular-nums">
             {permissions.filter(p => p.role === 'OM').length}
           </span>
         </div>
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-          <span className="text-[10.5px] text-slate-600 block uppercase font-bold tracking-wide">Nhân viên</span>
+        <div className={`border rounded-xl p-3.5 ${isTetTheme ? 'bg-[#FFF9F4] border-[#D9B66F]/45' : 'bg-slate-50 border-slate-200'}`}>
+          <span className="text-[10.5px] text-slate-600 block uppercase font-bold tracking-wide">Nhân Viên</span>
           <span className="text-2xl font-mono font-extrabold text-emerald-700 tabular-nums">
             {permissions.filter(p => p.role !== 'Admin' && p.role !== 'OM').length}
           </span>
@@ -449,22 +519,24 @@ export default function AccountManager({
 
       {/* Account tabular list display (Desktop view) */}
       <div className="hidden md:block app-table-wrap">
-        <table className="w-full border-collapse text-xs">
+        <table className="app-data-table w-full border-collapse text-[11px] md:text-xs">
           <thead>
-            <tr className="bg-slate-50 text-slate-700 text-center font-bold tracking-wider uppercase border-b border-slate-200">
-              <th className="py-3 px-4 text-center border-r border-slate-200">Tài khoản &amp; Email</th>
-              <th className="py-3 px-4 text-center border-r border-slate-200">Họ và Tên</th>
-              <th className="py-3 px-4 text-center border-r border-slate-200">Vai trò</th>
-              <th className="py-3 px-4 text-center border-r border-slate-200">Mật khẩu</th>
-              <th className="py-3 px-4 text-center border-r border-slate-200">Mã VTBH / Mã NV</th>
-              <th className="py-3 px-4 text-center border-r border-slate-200">Kênh</th>
-              <th className="py-3 px-4 text-center border-r border-slate-200">SĐT Zalo</th>
-              <th className="py-3 px-4 text-center border-r border-slate-200">Liên kết nhân viên</th>
-              <th className="py-3 px-4 text-center border-r border-slate-200">Lượt Truy Cập</th>
-              <th className="py-3 px-4 text-center">Thao tác</th>
+            <tr className={`text-slate-700 text-center font-bold text-xs md:text-[13px] lg:text-sm border-b ${
+              isTetTheme ? 'bg-[#FFF3EC]/85 border-[#F0E3DB]' : 'bg-slate-50 border-slate-200'
+            }`}>
+              <th className="py-3 px-3.5 text-center border-r border-slate-200">Tài khoản &amp; Email</th>
+              <th className="py-3 px-3.5 text-center border-r border-slate-200">Họ và Tên</th>
+              <th className="py-3 px-3.5 text-center border-r border-slate-200">Vai trò</th>
+              <th className="py-3 px-3.5 text-center border-r border-slate-200">Mật khẩu</th>
+              <th className="py-3 px-3.5 text-center border-r border-slate-200">Mã VTBH / Mã NV</th>
+              <th className="py-3 px-3.5 text-center border-r border-slate-200">Kênh</th>
+              <th className="py-3 px-3.5 text-center border-r border-slate-200">SĐT Zalo</th>
+              <th className="py-3 px-3.5 text-center border-r border-slate-200">Liên kết nhân viên</th>
+              <th className="py-3 px-3.5 text-center border-r border-slate-200">Lượt Truy Cập</th>
+              <th className="py-3 px-3.5 text-center">Thao tác</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-200 text-slate-700">
+          <tbody className="divide-y divide-slate-200 text-slate-700 text-[11px] md:text-xs">
             {filteredAccounts.length > 0 ? (
               filteredAccounts.map((account) => {
                 const isPasswordRevealed = !!revealedPasswords[account.email];
@@ -831,6 +903,7 @@ export default function AccountManager({
         )}
       </div>
 
+      </div>
     </div>
   );
 }

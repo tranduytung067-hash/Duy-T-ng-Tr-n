@@ -20,6 +20,7 @@ export interface ZaloShareImageModalProps {
   blob: Blob | null;
   fileName: string;
   copied?: boolean;
+  zIndexClass?: string;
 }
 
 export default function ZaloShareImageModal({
@@ -30,7 +31,8 @@ export default function ZaloShareImageModal({
   dataUrl,
   blob,
   fileName,
-  copied: initialCopied = false
+  copied: initialCopied = false,
+  zIndexClass = 'z-[10000]'
 }: ZaloShareImageModalProps) {
   const [copied, setCopied] = useState(initialCopied);
   const [targetPhone, setTargetPhone] = useState('');
@@ -64,7 +66,7 @@ export default function ZaloShareImageModal({
 
   return (
     <div
-      className="app-modal-overlay fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-4 bg-slate-900/70 backdrop-blur-xs animate-in fade-in duration-200"
+      className={`app-modal-overlay fixed inset-0 ${zIndexClass} flex items-center justify-center p-3 sm:p-4 bg-slate-900/70 backdrop-blur-xs animate-in fade-in duration-200`}
       onClick={onClose}
     >
       <div

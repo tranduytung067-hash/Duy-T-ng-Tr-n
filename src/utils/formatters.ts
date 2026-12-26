@@ -98,3 +98,19 @@ export function formatActualTargetPair(actual: number | string | null | undefine
   const targetStr = formatValue(target, isSmall);
   return `${actualStr} / ${targetStr}`;
 }
+
+/**
+ * Presentation-layer percentage formatter with consistent decimal places (default 1 decimal: "85.5%", "0.0%").
+ */
+export function formatPercent(value: number | string | null | undefined, decimals: number = 1): string {
+  if (value === undefined || value === null || value === '') {
+    return `${(0).toFixed(decimals)}%`;
+  }
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) {
+    return `${(0).toFixed(decimals)}%`;
+  }
+  const safeVal = Math.abs(num) < 1e-9 ? 0 : num;
+  return `${safeVal.toFixed(decimals)}%`;
+}
+

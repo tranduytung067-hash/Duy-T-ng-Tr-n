@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { Search, TrendingUp, ArrowLeft, List, ChevronDown, ChevronUp, Download, AlertTriangle, Maximize2, Minimize2, User, Info, ShoppingBag, Package, Check, MapPin, Calendar, Award, MessageSquare, Send, BadgeCheck, Target, ShieldAlert, RotateCcw, Share2, ExternalLink, Copy, CheckCircle2, X, DollarSign, Percent, BarChart3, Users, RefreshCw, Gift, Settings } from 'lucide-react';
+import { Search, TrendingUp, ArrowLeft, List, ChevronDown, ChevronUp, Download, AlertTriangle, Maximize2, Minimize2, User, Info, ShoppingBag, Package, Check, MapPin, Calendar, Award, MessageSquare, Send, BadgeCheck, Target, ShieldAlert, RotateCcw, Share2, ExternalLink, Copy, CheckCircle2, X, DollarSign, Percent, BarChart3, RefreshCw, Gift, Settings } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import { EmployeeTargetRow, CustomerSurveyRecord, SurveyConfig } from '../types';
 import { cleanEmployeeName, sortAndFormatEmployeeNames } from '../utils/sheetParser';
-import { EmployeeSelect } from './EmployeeSelect';
+
 import { mockTrungBayListData } from '../mockData';
 import ZaloShareImageModal, { ZaloIcon } from './ZaloShareImageModal';
 import { CustomerSurveyModal, SurveySettingsModal } from './CustomerSurveyModal';
@@ -17,6 +17,9 @@ import {
 } from '../utils/surveyService';
 import { notify } from '../utils/notify';
 import { useDialogFocus } from '../utils/useDialogFocus';
+import { formatPercent } from '../utils/formatters';
+import { useAppTheme } from '../theme/themeConfig';
+import { TetCardAccent } from './TetThemeAssets';
 
 const clampedRate = (actual: number, target: number): number => {
   if (target <= 0) return 0;
@@ -27,14 +30,7 @@ const clampedRate = (actual: number, target: number): number => {
   return rawRate;
 };
 
-const getMonthToDateElapsedPercentage = (): number => {
-  const now = new Date();
-  const currentDay = now.getDate();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const totalDays = new Date(year, month + 1, 0).getDate();
-  return Math.round((currentDay / (totalDays - 1)) * 100);
-};
+import { getCycleMetrics } from '../utils/cycleHelper';
 
 interface EmployeeTableProps {
   employees: EmployeeTargetRow[];
@@ -50,6 +46,8 @@ interface EmployeeTableProps {
   sheetId?: string;
   currentUserName?: string;
   userRole?: string;
+  cycleStartDate?: string;
+  cycleEndDate?: string;
 }
 
 export default function EmployeeTable({
@@ -59,7 +57,10 @@ export default function EmployeeTable({
   isEmployeeView,
   isSupervisor = false,
   onOpenZaloShare,
+  cycleStartDate,
+  cycleEndDate,
 }: EmployeeTableProps) {
+  const { isTetTheme } = useAppTheme();
   const [searchTerm, setSearchTerm] = useState('');
   const [mobileViewMode, setMobileViewMode] = useState<'table' | 'card'>('table');
 
@@ -130,63 +131,67 @@ export default function EmployeeTable({
       return a.name.localeCompare(b.name, 'vi');
     });
 
+  const cyclePercentage = getCycleMetrics(cycleStartDate, cycleEndDate).percentage;
   const totalTarget = filteredEmployees.reduce((sum, emp) => sum + (emp.targetVal || 0), 0);
   const totalActual = filteredEmployees.reduce((sum, emp) => sum + (emp.actualVal || 0), 0);
   const totalRemaining = totalTarget - totalActual;
   const totalCompletionRate = totalTarget > 0 ? (totalActual / totalTarget) * 100 : 0;
-  const isTotalPassingCycle = totalCompletionRate >= getMonthToDateElapsedPercentage();
-
-  const cyclePercentage = getMonthToDateElapsedPercentage();
+  const isTotalPassingCycle = totalCompletionRate >= cyclePercentage;
 
   return (
     <div id="employee-sales-table-card" className="w-full space-y-4">
       {/* 1. KHỐI CHỈ SỐ TỔNG QUAN DOANH SỐ (4 KPI Cards tạo diện mạo Web App bề thế, tràn khung) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 w-full">
         {/* Card 1: Mục Tiêu Doanh Số */}
-        <div className="bg-white rounded-xl sm:rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-xs relative overflow-hidden">
+        <div className={`bg-white rounded-xl sm:rounded-2xl border p-3 sm:p-4 relative overflow-hidden ${
+          isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_8px_rgba(217,182,111,0.06)]' : 'border-slate-200 shadow-xs'
+        }`}>
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[10.5px] sm:text-xs font-black uppercase tracking-wider text-slate-500">
               Mục Tiêu Doanh Số
             </span>
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-200 shrink-0">
+            <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center border shrink-0 ${
+              isTetTheme ? 'bg-[#FFF3EC] text-[#078D68] border-[#D9B66F]/50' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            }`}>
               <Target className="w-4 h-4" />
             </div>
           </div>
           <div className="text-base sm:text-xl lg:text-2xl font-black font-mono text-slate-900 truncate">
             {formatVND(totalTarget)}
           </div>
-          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500 font-medium">
-            <Users className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span>{filteredEmployees.length} nhân sự tham gia</span>
-          </div>
         </div>
 
         {/* Card 2: Thực Hiện Doanh Số */}
-        <div className="bg-white rounded-xl sm:rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-xs relative overflow-hidden">
+        <div className={`bg-white rounded-xl sm:rounded-2xl border p-3 sm:p-4 relative overflow-hidden ${
+          isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_8px_rgba(217,182,111,0.06)]' : 'border-slate-200 shadow-xs'
+        }`}>
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[10.5px] sm:text-xs font-black uppercase tracking-wider text-emerald-800">
               Thực Hiện Doanh Số
             </span>
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-200 shrink-0">
+            <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center border shrink-0 ${
+              isTetTheme ? 'bg-[#FFF3EC] text-[#078D68] border-[#D9B66F]/50' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            }`}>
               <TrendingUp className="w-4 h-4" />
             </div>
           </div>
           <div className="text-base sm:text-xl lg:text-2xl font-black font-mono text-emerald-700 truncate">
             {formatVND(totalActual)}
           </div>
-          <div className="mt-1 text-[11px] text-emerald-700 font-medium truncate">
-            Doanh số ghi nhận hiện tại
-          </div>
         </div>
 
         {/* Card 3: Tỷ Lệ Hoàn Thành */}
-        <div className="bg-white rounded-xl sm:rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-xs relative overflow-hidden">
+        <div className={`bg-white rounded-xl sm:rounded-2xl border p-3 sm:p-4 relative overflow-hidden ${
+          isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_8px_rgba(217,182,111,0.06)]' : 'border-slate-200 shadow-xs'
+        }`}>
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[10.5px] sm:text-xs font-black uppercase tracking-wider text-slate-500">
               Tỷ Lệ Hoàn Thành
             </span>
             <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center border shrink-0 ${
-              isTotalPassingCycle ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-600 border-rose-200'
+              isTotalPassingCycle
+                ? isTetTheme ? 'bg-[#FFF3EC] text-[#078D68] border-[#D9B66F]/50' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-rose-50 text-rose-600 border-rose-200'
             }`}>
               <Percent className="w-4 h-4" />
             </div>
@@ -198,19 +203,19 @@ export default function EmployeeTable({
               {totalCompletionRate.toFixed(1)}%
             </span>
           </div>
-          <div className="mt-1 text-[11px] text-slate-500 font-medium flex items-center justify-between">
-            <span>Tiến độ ngày:</span>
-            <span className="font-mono font-bold text-slate-700">{cyclePercentage}% chu kỳ</span>
-          </div>
         </div>
 
-        {/* Card 4: Còn Lại Cần Đạt */}
-        <div className="bg-white rounded-xl sm:rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-xs relative overflow-hidden">
+        {/* Card 4: Còn Thiếu */}
+        <div className={`bg-white rounded-xl sm:rounded-2xl border p-3 sm:p-4 relative overflow-hidden ${
+          isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_8px_rgba(217,182,111,0.06)]' : 'border-slate-200 shadow-xs'
+        }`}>
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[10.5px] sm:text-xs font-black uppercase tracking-wider text-slate-500">
-              Còn Lại Cần Đạt
+              Còn Thiếu
             </span>
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-200 shrink-0">
+            <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center border shrink-0 ${
+              isTetTheme ? 'bg-[#FFF3EC] text-[#8F6B29] border-[#D9B66F]/50' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            }`}>
               <DollarSign className="w-4 h-4" />
             </div>
           </div>
@@ -219,20 +224,24 @@ export default function EmployeeTable({
           }`}>
             {totalRemaining < 0 ? `-${formatVND(Math.abs(totalRemaining))}` : totalRemaining > 0 ? formatVND(totalRemaining) : '0 đ'}
           </div>
-          <div className="mt-1 text-[11px] text-slate-500 font-medium truncate">
-            {totalRemaining < 0 ? 'Vượt chỉ tiêu toàn đội ngũ!' : totalRemaining > 0 ? 'Cần tăng tốc để về đích' : 'Đã hoàn thành 100%'}
-          </div>
         </div>
       </div>
 
       {/* 2. CARD CHÍNH CHỨA BẢNG TIẾN ĐỘ DOANH SỐ RỘNG HẾT KHUNG */}
-      <div className="bg-white rounded-xl sm:rounded-2xl border border-slate-200 shadow-xs p-3.5 sm:p-5 space-y-3.5 w-full">
+      <div className={`relative overflow-hidden bg-white rounded-xl sm:rounded-2xl border p-3.5 sm:p-5 space-y-3.5 w-full ${
+        isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]' : 'border-slate-200 shadow-xs'
+      }`}>
+        <TetCardAccent />
         {/* Header & Controls: Title + Switcher on Row 1, Search + Zalo on Row 2 */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 border-b border-slate-100 pb-2.5 sm:pb-3">
+        <div className={`flex flex-col md:flex-row md:items-center justify-between gap-2.5 border-b pb-2.5 sm:pb-3 relative z-10 ${
+          isTetTheme ? 'border-[#F0E3DB]' : 'border-slate-100'
+        }`}>
           <div className="flex items-center justify-between gap-2 min-w-0 w-full md:w-auto">
             <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0 shadow-2xs">
-                <BarChart3 className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-700" />
+              <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl border flex items-center justify-center shrink-0 shadow-2xs ${
+                isTetTheme ? 'bg-[#FFF3EC] border-[#D9B66F]/60 text-[#078D68]' : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+              }`}>
+                <BarChart3 className={`w-4 h-4 sm:w-5 sm:h-5 ${isTetTheme ? 'text-[#078D68]' : 'text-emerald-700'}`} />
               </div>
               <div className="min-w-0">
                 <h2 className="text-xs sm:text-base font-black text-slate-900 uppercase tracking-wider truncate">
@@ -247,14 +256,16 @@ export default function EmployeeTable({
             </div>
 
             {/* Mobile View Switcher (Right of Title on Row 1) */}
-            <div className="flex md:hidden items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200 shrink-0">
+            <div className={`flex md:hidden items-center p-0.5 rounded-lg border shrink-0 ${
+              isTetTheme ? 'bg-[#FFF3EC] border-[#D9B66F]/45' : 'bg-slate-100 border-slate-200'
+            }`}>
               <button
                 type="button"
                 onClick={() => setMobileViewMode('table')}
-                className={`min-h-[30px] px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                className={`min-h-[36px] px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                   mobileViewMode === 'table'
                     ? 'bg-white text-emerald-800 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-800'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 Bảng
@@ -262,10 +273,10 @@ export default function EmployeeTable({
               <button
                 type="button"
                 onClick={() => setMobileViewMode('card')}
-                className={`min-h-[30px] px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                className={`min-h-[36px] px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                   mobileViewMode === 'card'
                     ? 'bg-white text-emerald-800 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-800'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 Thẻ
@@ -298,29 +309,16 @@ export default function EmployeeTable({
               </div>
             )}
 
-            {/* Nút Xóa Lọc (Desktop only; Mobile resets via bottom thumb pill) */}
-            {selectedEmployeeName && (
-              <button
-                type="button"
-                onClick={() => onSelectEmployee('')}
-                className="hidden md:flex px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl text-xs font-bold items-center gap-1 transition-all cursor-pointer active:scale-95 shrink-0"
-                title="Bỏ chọn nhân viên để xem toàn đội ngũ"
-              >
-                <RotateCcw className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Bỏ lọc</span>
-              </button>
-            )}
-
             {/* Nút Gửi Zalo */}
             {onOpenZaloShare && (
               <button
                 type="button"
                 onClick={() => onOpenZaloShare()}
-                className="h-9 px-2.5 sm:px-3 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 active:scale-95 whitespace-nowrap"
+                className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] w-11 h-11 sm:w-9 sm:h-9 bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0"
                 title="Gửi hình ảnh toàn bộ bảng qua Zalo"
+                aria-label="Gửi hình ảnh toàn bộ bảng qua Zalo"
               >
-                <ZaloIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Gửi Zalo</span>
+                <ZaloIcon className="w-5 h-5 shrink-0" />
               </button>
             )}
           </div>
@@ -328,7 +326,7 @@ export default function EmployeeTable({
 
         {/* BẢNG DESKTOP RỘNG HẾT KHUNG (Full width, thoáng đãng, font chữ rõ ràng, thanh tiến độ trực quan) */}
         <div className="hidden md:block overflow-x-auto w-full">
-          <table className="w-full text-left border-collapse table-fixed border border-emerald-500 bg-white">
+          <table className="app-data-table w-full text-left border-collapse table-fixed bg-white">
             <colgroup>
               <col className="w-[25%]" />
               <col className="w-[18%]" />
@@ -337,27 +335,29 @@ export default function EmployeeTable({
               <col className="w-[16%]" />
             </colgroup>
             <thead>
-              <tr className="border border-emerald-500 text-xs sm:text-sm font-black tracking-wider bg-emerald-50 text-emerald-900">
-                <th className="py-3.5 px-4 font-black uppercase tracking-wider text-center border border-emerald-500">
-                  Nhân Viên
+              <tr className={`border-b text-xs md:text-[15px] lg:text-base font-bold ${
+                isTetTheme ? 'bg-[#FFF3EC]/85 text-[#202938] border-[#F0E3DB]' : 'bg-slate-50 text-slate-700 border-slate-200'
+              }`}>
+                <th className="py-3 px-3 text-center font-bold text-slate-700 border-b border-slate-200">
+                  Nhân viên
                 </th>
-                <th className="py-3.5 px-4 text-center font-black uppercase tracking-wider border border-emerald-500">
-                  Chỉ Tiêu (VNĐ)
+                <th className="py-3 px-3 text-center font-bold text-slate-700 border-b border-slate-200">
+                  Chỉ tiêu (VNĐ)
                 </th>
-                <th className="py-3.5 px-4 text-center font-black uppercase tracking-wider border border-emerald-500">
-                  Thực Hiện (VNĐ)
+                <th className="py-3 px-3 text-center font-bold text-slate-700 border-b border-slate-200">
+                  Thực hiện (VNĐ)
                 </th>
-                <th className="py-3.5 px-4 text-center font-black uppercase tracking-wider border border-emerald-500">
-                  % Hoàn Thành
+                <th className="py-3 px-3 text-center font-bold text-slate-700 border-b border-slate-200">
+                  Hoàn Thành
                 </th>
-                <th className="py-3.5 px-4 text-center font-black uppercase tracking-wider border border-emerald-500">
-                  Còn Thiếu (VNĐ)
+                <th className="py-3 px-3 text-center font-bold text-slate-700 border-b border-slate-200">
+                  Còn thiếu (VNĐ)
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-emerald-500 text-sm text-slate-800 bg-white">
+            <tbody className="divide-y divide-slate-100 text-xs md:text-sm lg:text-[15px] text-slate-800 bg-white">
               {filteredEmployees.length > 0 ? (
-                filteredEmployees.map((emp, idx) => {
+                filteredEmployees.map((emp) => {
                   const isSelectedInFilter = emp.name === selectedEmployeeName;
                   const remaining = emp.targetVal - emp.actualVal;
                   const cleanedName = cleanEmployeeName(emp.name);
@@ -368,59 +368,36 @@ export default function EmployeeTable({
                   return (
                     <tr
                       key={emp.name}
-                      className={`hover:bg-emerald-50/40 transition-colors ${
+                      onClick={() => onSelectEmployee(isSelectedInFilter ? '' : emp.name)}
+                      className={`hover:bg-emerald-50/40 transition-colors cursor-pointer ${
                         isSelectedInFilter ? 'bg-emerald-50/80 font-bold text-slate-900' : ''
                       }`}
                     >
-                      {/* Cột 1: STT, Tên Nhân Viên, Nút Lọc đồng bộ */}
-                      <td className="py-3.5 px-4 font-bold text-slate-900 border border-emerald-500 bg-white">
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span className="text-slate-400 font-mono text-xs w-6 text-right shrink-0">
-                              {(idx + 1).toString().padStart(2, '0')}
-                            </span>
-                            <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center justify-center font-black text-xs shrink-0 shadow-2xs">
-                              {cleanedName.charAt(0).toUpperCase()}
-                            </div>
-                            <span className="font-bold text-sm sm:text-base text-slate-900 truncate">
-                              {cleanedName}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => onSelectEmployee(isSelectedInFilter ? '' : emp.name)}
-                              className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer transition-all active:scale-95 shadow-2xs ${
-                                isSelectedInFilter
-                                  ? 'bg-emerald-600 text-white border-emerald-600'
-                                  : 'bg-white hover:bg-emerald-50 text-emerald-700 border-emerald-300'
-                              }`}
-                            >
-                              {isSelectedInFilter ? 'Đang chọn' : 'Lọc'}
-                            </button>
-                          </div>
-                        </div>
+                      {/* Cột 1: Tên Nhân Viên */}
+                      <td className="py-3.5 px-4 font-bold text-slate-900">
+                        <span className="font-bold text-xs md:text-sm lg:text-[15px] text-slate-900 truncate block">
+                          {cleanedName}
+                        </span>
                       </td>
 
                       {/* Cột 2: Chỉ Tiêu (VNĐ) */}
-                      <td className="py-3.5 px-4 text-center font-mono text-sm sm:text-base font-bold text-slate-700 border border-emerald-500">
+                      <td className="py-3.5 px-4 text-center font-mono text-xs md:text-sm lg:text-[15px] font-bold text-slate-700">
                         {formatVND(emp.targetVal)}
                       </td>
 
                       {/* Cột 3: Thực Hiện (VNĐ) */}
-                      <td className="py-3.5 px-4 text-center font-mono text-sm sm:text-base font-black text-emerald-700 border border-emerald-500">
+                      <td className="py-3.5 px-4 text-center font-mono text-xs md:text-sm lg:text-[15px] font-bold text-emerald-700">
                         {formatVND(emp.actualVal)}
                       </td>
 
                       {/* Cột 4: % Hoàn Thành (Tiến độ ko kịp thời gian thì bôi đỏ) */}
-                      <td className={`py-3.5 px-4 text-center border border-emerald-500 ${
+                      <td className={`py-3.5 px-4 text-center ${
                         !isPassingCycle && !isFinished ? 'bg-red-50/40' : ''
                       }`}>
                         <div className="space-y-1.5 max-w-[200px] mx-auto">
                           <div className="flex items-center justify-center">
                             <span
-                              className={`font-mono text-sm sm:text-base font-black ${
+                              className={`font-mono text-xs md:text-sm lg:text-[15px] font-black ${
                                 isFinished || isPassingCycle
                                   ? 'text-emerald-700'
                                   : 'text-red-600'
@@ -456,17 +433,17 @@ export default function EmployeeTable({
                       </td>
 
                       {/* Cột 5: Còn Thiếu (VNĐ) */}
-                      <td className="py-3.5 px-4 text-center border border-emerald-500">
+                      <td className="py-3.5 px-4 text-center">
                         {remaining < 0 ? (
-                          <span className="font-mono text-sm sm:text-base font-bold text-emerald-600">
+                          <span className="font-mono text-xs md:text-sm lg:text-[15px] font-bold text-emerald-600">
                             -{formatVND(Math.abs(remaining))}
                           </span>
                         ) : remaining > 0 ? (
-                          <span className="font-mono text-sm sm:text-base font-bold text-rose-600">
+                          <span className="font-mono text-xs md:text-sm lg:text-[15px] font-bold text-rose-600">
                             {formatVND(remaining)}
                           </span>
                         ) : (
-                          <span className="font-mono text-sm sm:text-base font-bold text-slate-500">
+                          <span className="font-mono text-xs md:text-sm lg:text-[15px] font-bold text-slate-500">
                             0 đ
                           </span>
                         )}
@@ -476,32 +453,32 @@ export default function EmployeeTable({
                 })
               ) : (
                 <tr>
-                  <td colSpan={5} className="py-12 text-center text-slate-500 font-medium font-sans border border-emerald-500">
+                  <td colSpan={5} className="py-12 text-center text-slate-500 font-medium font-sans">
                     Không tìm thấy dữ liệu nhân viên nào khớp với bộ lọc.
                   </td>
                 </tr>
               )}
             </tbody>
             {filteredEmployees.length > 0 && (
-              <tfoot className="border-t-2 border-emerald-600 bg-emerald-50 text-sm font-black text-emerald-950">
+              <tfoot className="border-t-2 border-slate-300 bg-slate-100 text-xs md:text-[15px] lg:text-base font-bold text-slate-900">
                 <tr>
-                  <td className="py-4 px-4 text-center uppercase tracking-wider border border-emerald-600">
-                    TỔNG CỘNG
+                  <td className="py-3 px-3 text-center font-bold text-slate-900">
+                    Tổng
                   </td>
-                  <td className="py-4 px-4 text-center font-mono font-bold text-slate-900 border border-emerald-600 text-sm sm:text-base">
+                  <td className="py-3 px-3 text-center font-mono font-bold text-slate-900 text-xs md:text-[15px] lg:text-base">
                     {formatVND(totalTarget)}
                   </td>
-                  <td className="py-4 px-4 text-center font-mono font-black text-emerald-800 border border-emerald-600 text-sm sm:text-base">
+                  <td className="py-3 px-3 text-center font-mono font-bold text-emerald-700 text-xs md:text-[15px] lg:text-base">
                     {formatVND(totalActual)}
                   </td>
-                  <td className={`py-4 px-4 text-center border border-emerald-600 ${
+                  <td className={`py-3 px-3 text-center ${
                     !isTotalPassingCycle ? 'bg-red-50/40' : ''
                   }`}>
                     <div className="space-y-1.5 max-w-[200px] mx-auto">
-                      <div className="flex items-center justify-center text-xs font-bold">
+                      <div className="flex items-center justify-center font-bold">
                         <span
-                          className={`font-mono text-sm sm:text-base font-black ${
-                            isTotalPassingCycle ? 'text-emerald-800' : 'text-red-600'
+                          className={`font-mono text-xs md:text-[15px] lg:text-base font-bold ${
+                            isTotalPassingCycle ? 'text-emerald-700' : 'text-rose-600'
                           }`}
                         >
                           {totalCompletionRate.toFixed(1)}%
@@ -524,7 +501,7 @@ export default function EmployeeTable({
                       </div>
                     </div>
                   </td>
-                  <td className={`py-4 px-4 text-center font-mono font-black border border-emerald-600 text-sm sm:text-base ${
+                  <td className={`py-3 px-3 text-center font-mono font-bold text-xs md:text-[15px] lg:text-base ${
                     totalRemaining < 0 ? 'text-emerald-700' : totalRemaining > 0 ? 'text-rose-600' : 'text-slate-600'
                   }`}>
                     {totalRemaining < 0 ? `-${formatVND(Math.abs(totalRemaining))}` : totalRemaining > 0 ? formatVND(totalRemaining) : '0 đ'}
@@ -535,12 +512,12 @@ export default function EmployeeTable({
           </table>
         </div>
 
-      {/* Mobile View: Prioritized Compact Table View ⭐ */}
+      {/* Mobile View: Prioritized Compact Table View */}
       <div className="block md:hidden w-full">
         {mobileViewMode === 'table' ? (
-          <div className="bg-white rounded-xl border border-emerald-500 overflow-hidden shadow-xs">
+          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
             <div className="overflow-x-auto scrollbar-thin">
-              <table className="w-full text-center border-collapse table-fixed text-xs border border-emerald-500 bg-white min-w-[340px]">
+              <table className="app-data-table w-full text-center border-collapse table-fixed text-xs bg-white min-w-[320px]">
                 <colgroup>
                   <col className="w-[34%]" />
                   <col className="w-[18%]" />
@@ -548,68 +525,63 @@ export default function EmployeeTable({
                   <col className="w-[20%]" />
                 </colgroup>
                 <thead>
-                  <tr className="border-b border-emerald-500 bg-emerald-50/90 text-emerald-900 text-[10px] font-black uppercase tracking-tight h-[32px]">
-                    <th className="sticky left-0 bg-emerald-50 z-20 py-1.5 px-1.5 text-left border border-emerald-500 sticky-col-shadow">
+                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-700 text-xs font-bold h-[38px]">
+                    <th className="sticky left-0 bg-slate-50 z-20 py-2 px-2 text-left border-b border-slate-200 sticky-col-shadow">
                       <span>Nhân Viên</span>
                     </th>
-                    <th className="py-1 px-1 text-center border border-emerald-500">
-                      <span>% Đạt</span>
+                    <th className="py-2 px-1 text-center border-b border-slate-200">
+                      <span>Hoàn Thành</span>
                     </th>
-                    <th className="py-1 px-1 text-center border border-emerald-500">
-                      <span>Tiến Độ</span>
+                    <th className="py-2 px-1 text-center border-b border-slate-200">
+                      <span>Tiến độ</span>
                     </th>
-                    <th className="py-1 px-1 text-center border border-emerald-500">
-                      <span>Còn Lại</span>
+                    <th className="py-2 px-1 text-center border-b border-slate-200">
+                      <span>Còn thiếu</span>
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-emerald-500 text-xs text-slate-700 bg-white">
+                <tbody className="divide-y divide-slate-200 text-[11px] text-slate-700 bg-white">
                   {filteredEmployees.length > 0 ? (
-                    filteredEmployees.map((emp, idx) => {
+                    filteredEmployees.map((emp) => {
                       const isSelectedInFilter = emp.name === selectedEmployeeName;
                       const remaining = emp.targetVal - emp.actualVal;
                       const cleanedName = cleanEmployeeName(emp.name);
-                      const isPassingCycle = emp.completionRate >= getMonthToDateElapsedPercentage();
+                      const isPassingCycle = emp.completionRate >= cyclePercentage;
 
                       return (
                         <tr
                           key={`mobile-row-${emp.name}`}
                           onClick={() => onSelectEmployee(emp.name)}
-                          className={`transition-colors cursor-pointer border-b border-emerald-500/70 ${
-                            isSelectedInFilter ? 'bg-emerald-50/90 font-medium' : 'bg-white hover:bg-slate-50'
+                          className={`transition-colors cursor-pointer ${
+                            isSelectedInFilter ? 'bg-emerald-50/80 font-medium' : 'bg-white hover:bg-slate-50'
                           }`}
                         >
-                          {/* Col 1: STT & Name (Sticky pinned column on mobile) */}
-                          <td className={`sticky left-0 z-10 py-1.5 px-1.5 text-left align-middle border border-emerald-500/70 sticky-col-shadow ${
-                            isSelectedInFilter ? 'bg-emerald-50/95 font-medium' : 'bg-white'
+                          {/* Col 1: Name (Sticky pinned column on mobile) */}
+                          <td className={`sticky left-0 z-10 py-2 px-2 text-left align-middle sticky-col-shadow ${
+                            isSelectedInFilter ? 'bg-emerald-50 font-medium' : 'bg-white'
                           }`}>
-                            <div className="flex items-center gap-1 min-w-0">
-                              <span className="text-slate-400 font-tabular text-[9px] w-3 text-right shrink-0">
-                                {(idx + 1).toString().padStart(2, '0')}
+                            <div className="min-w-0">
+                              <span className={`block font-semibold text-[11px] truncate leading-tight ${
+                                isSelectedInFilter ? 'text-emerald-900 font-bold' : 'text-slate-800'
+                              }`}>
+                                {cleanedName}
                               </span>
-                              <div className="min-w-0 flex-1">
-                                <span className={`block font-bold text-[11px] truncate leading-tight ${
-                                  isSelectedInFilter ? 'text-emerald-900 font-black' : 'text-slate-800'
-                                }`}>
-                                  {cleanedName}
-                                </span>
-                              </div>
                             </div>
                           </td>
 
-                          {/* Col 2: % Đạt (Bôi đỏ nếu chậm tiến độ) */}
-                          <td className={`py-1.5 px-1 text-center align-middle border border-emerald-500/70 font-tabular text-[11px] ${
-                            !isPassingCycle ? 'bg-red-50/50' : ''
+                          {/* Col 2: % Đạt */}
+                          <td className={`py-2 px-1 text-center align-middle font-tabular text-[11px] ${
+                            !isPassingCycle ? 'bg-rose-50/40' : ''
                           }`}>
-                            <span className={isPassingCycle ? 'text-emerald-700 font-bold' : 'text-red-600 font-black'}>
-                              {emp.completionRate.toFixed(1)}%
+                            <span className={isPassingCycle ? 'text-emerald-700 font-bold' : 'text-rose-600 font-bold'}>
+                              {formatPercent(emp.completionRate)}
                             </span>
                           </td>
 
-                          {/* Col 3: Tiến Độ (Thực Hiện / Chỉ Tiêu) */}
-                          <td className="py-1.5 px-1 text-center align-middle border border-emerald-500/70 font-tabular text-[10px] sm:text-[10.5px]">
-                            <span className="font-bold text-slate-800 whitespace-nowrap">
-                              <span className={isPassingCycle ? 'text-emerald-700' : 'text-red-600 font-black'}>
+                          {/* Col 3: Tiến độ */}
+                          <td className="py-2 px-1 text-center align-middle font-tabular text-[10px] sm:text-[10.5px]">
+                            <span className="font-semibold text-slate-800 whitespace-nowrap">
+                              <span className={isPassingCycle ? 'text-emerald-700' : 'text-rose-600 font-bold'}>
                                 {formatProgressCompact(emp.actualVal)}
                               </span>
                               <span className="text-slate-400 mx-0.5 font-normal">/</span>
@@ -617,8 +589,8 @@ export default function EmployeeTable({
                             </span>
                           </td>
 
-                          {/* Col 4: Còn Lại */}
-                          <td className="py-1.5 px-1 text-center align-middle border border-emerald-500/70 font-tabular text-[10px] sm:text-[10.5px]">
+                          {/* Col 4: Còn lại */}
+                          <td className="py-2 px-1 text-center align-middle font-tabular text-[10px] sm:text-[10.5px]">
                             {remaining < 0 ? (
                               <span className="text-emerald-700 font-bold whitespace-nowrap">
                                 -{formatProgressCompact(Math.abs(remaining))}
@@ -628,7 +600,7 @@ export default function EmployeeTable({
                                 {formatProgressCompact(remaining)}
                               </span>
                             ) : (
-                              <span className="text-slate-500 font-bold">
+                              <span className="text-slate-500 font-semibold">
                                 0
                               </span>
                             )}
@@ -646,34 +618,34 @@ export default function EmployeeTable({
                 </tbody>
                 {filteredEmployees.length > 0 && (
                   <tfoot>
-                    <tr className="border-t-2 border-emerald-600 bg-emerald-50 font-black text-emerald-950 text-[10.5px]">
+                    <tr className="border-t-2 border-slate-300 bg-slate-100 font-bold text-slate-900 text-xs">
                       {/* Col 1: Tổng (Sticky pinned) */}
-                      <td className="sticky left-0 z-20 py-2 px-1.5 text-center align-middle border border-emerald-600 uppercase tracking-wider font-black bg-emerald-50 sticky-col-shadow">
+                      <td className="sticky left-0 z-20 py-2.5 px-2 text-center align-middle font-bold bg-slate-100 sticky-col-shadow">
                         Tổng
                       </td>
 
                       {/* Col 2: % Đạt Tổng */}
-                      <td className={`py-2 px-1 text-center align-middle border border-emerald-600 font-tabular text-[11px] ${
-                        !isTotalPassingCycle ? 'bg-red-50/50' : ''
+                      <td className={`py-2 px-1 text-center align-middle font-tabular text-xs ${
+                        !isTotalPassingCycle ? 'bg-rose-50/40' : ''
                       }`}>
-                        <span className={isTotalPassingCycle ? 'text-emerald-700 font-bold' : 'text-red-600 font-black'}>
-                          {totalCompletionRate.toFixed(1)}%
+                        <span className={isTotalPassingCycle ? 'text-emerald-700 font-bold' : 'text-rose-600 font-bold'}>
+                          {formatPercent(totalCompletionRate)}
                         </span>
                       </td>
 
-                      {/* Col 3: Tiến Độ Tổng (Thực Hiện / Chỉ Tiêu) */}
-                      <td className="py-2 px-1 text-center align-middle border border-slate-200 font-tabular text-[10px] sm:text-[10.5px]">
-                        <span className="font-bold text-slate-800 whitespace-nowrap">
-                          <span className={isTotalPassingCycle ? 'text-emerald-700 font-bold' : 'text-red-600 font-black'}>
+                      {/* Col 3: Tiến Độ Tổng */}
+                      <td className="py-2 px-1 text-center align-middle font-tabular text-xs">
+                        <span className="font-bold text-slate-900 whitespace-nowrap">
+                          <span className={isTotalPassingCycle ? 'text-emerald-700 font-bold' : 'text-rose-600 font-bold'}>
                             {formatProgressCompact(totalActual)}
                           </span>
                           <span className="text-slate-400 mx-0.5 font-normal">/</span>
-                          <span className="text-slate-700">{formatProgressCompact(totalTarget)}</span>
+                          <span className="text-slate-900">{formatProgressCompact(totalTarget)}</span>
                         </span>
                       </td>
 
                       {/* Col 4: Còn Lại Tổng */}
-                      <td className="py-2 px-1 text-center align-middle border border-emerald-600 font-tabular text-[10px] sm:text-[10.5px]">
+                      <td className="py-2 px-1 text-center align-middle font-tabular text-xs">
                         {totalRemaining < 0 ? (
                           <span className="text-emerald-700 font-bold whitespace-nowrap">
                             -{formatProgressCompact(Math.abs(totalRemaining))}
@@ -693,9 +665,9 @@ export default function EmployeeTable({
                 )}
               </table>
             </div>
-            <div className="bg-slate-50 px-2 py-1 border-t border-slate-200 text-[10px] text-slate-500 flex justify-between items-center">
+            <div className="bg-slate-50 px-2.5 py-1.5 border-t border-slate-200 text-[11px] text-slate-500 flex justify-between items-center">
               <span>Chạm vào nhân viên để chọn lọc</span>
-              <span className="font-bold text-emerald-800">{filteredEmployees.length} nhân viên</span>
+              <span className="font-semibold text-slate-700">{filteredEmployees.length} nhân viên</span>
             </div>
           </div>
         ) : (
@@ -703,71 +675,48 @@ export default function EmployeeTable({
           <div className="space-y-2 w-full">
             {filteredEmployees.length > 0 ? (
               <>
-                {filteredEmployees.map((emp, idx) => {
+                {filteredEmployees.map((emp) => {
                 const isSelectedInFilter = emp.name === selectedEmployeeName;
                 const remaining = emp.targetVal - emp.actualVal;
                 const cleanedName = cleanEmployeeName(emp.name);
-                const isOver = emp.completionRate >= 100;
-                const isPassingCycle = emp.completionRate >= getMonthToDateElapsedPercentage();
+                const isPassingCycle = emp.completionRate >= cyclePercentage;
 
                 return (
                   <div
                     key={`card-emp-${emp.name}`}
-                    className={`p-2.5 rounded-xl border transition-all space-y-2 ${
+                    onClick={() => onSelectEmployee(isSelectedInFilter ? '' : emp.name)}
+                    className={`p-3 rounded-xl border transition-colors space-y-2.5 cursor-pointer ${
                       isSelectedInFilter
-                        ? 'bg-emerald-50/50 border-emerald-600 shadow-xs ring-1 ring-emerald-500/30'
-                        : 'bg-white border-slate-200 shadow-2xs'
+                        ? 'bg-emerald-50/40 border-emerald-500'
+                        : isTetTheme
+                        ? 'bg-white border-[#D9B66F]/45'
+                        : 'bg-white border-slate-200'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-slate-400 font-mono text-[10px] w-4 text-right shrink-0">
-                          {(idx + 1).toString().padStart(2, '0')}
-                        </span>
-                        <h4 className="text-xs font-black text-emerald-950 truncate leading-tight">{cleanedName}</h4>
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => onSelectEmployee(emp.name)}
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
-                            isSelectedInFilter
-                              ? 'bg-emerald-600 text-white border-emerald-600'
-                              : 'bg-slate-50 text-slate-600 border-slate-200'
-                          }`}
-                        >
-                          {isSelectedInFilter ? 'Đang chọn' : 'Lọc'}
-                        </button>
-                      </div>
+                    <div className={`flex items-center justify-between gap-2 border-b pb-2 ${
+                      isTetTheme ? 'border-[#F0E3DB]' : 'border-slate-100'
+                    }`}>
+                      <h4 className="text-xs font-bold text-slate-900 truncate leading-tight">{cleanedName}</h4>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-1.5 text-center text-[10.5px]">
-                      <div className={`rounded p-1 ${
-                        isPassingCycle ? 'bg-emerald-50/70' : 'bg-red-50/80 border border-red-200'
-                      }`}>
-                        <span className={`text-[9px] block ${
-                          isPassingCycle ? 'text-emerald-800' : 'text-red-700 font-bold'
-                        }`}>Tiến độ</span>
-                        <strong className={`font-mono text-[10.5px] whitespace-nowrap ${
-                          isPassingCycle ? 'text-emerald-900' : 'text-red-700'
+                    <div className="grid grid-cols-3 divide-x divide-slate-200 text-center text-[11px]">
+                      <div className="px-1">
+                        <span className="text-[10px] text-slate-500 block">Tiến độ</span>
+                        <strong className={`font-tabular text-[11px] whitespace-nowrap ${
+                          isPassingCycle ? 'text-slate-800' : 'text-rose-600'
                         }`}>
                           {formatProgressCompact(emp.actualVal)} / {formatProgressCompact(emp.targetVal)}
                         </strong>
                       </div>
-                      <div className={`rounded p-1 ${
-                        isPassingCycle ? 'bg-slate-50' : 'bg-red-50/80 border border-red-200'
-                      }`}>
-                        <span className={`text-[9px] block ${
-                          isPassingCycle ? 'text-slate-400' : 'text-red-600 font-bold'
-                        }`}>% Đạt</span>
-                        <strong className={`font-mono text-[11px] ${isPassingCycle ? 'text-emerald-700' : 'text-red-600 font-black'}`}>
-                          {emp.completionRate.toFixed(1)}%
+                      <div className="px-1">
+                        <span className="text-[10px] text-slate-500 block">Hoàn Thành</span>
+                        <strong className={`font-tabular text-[11px] ${isPassingCycle ? 'text-emerald-700' : 'text-rose-600'}`}>
+                          {formatPercent(emp.completionRate)}
                         </strong>
                       </div>
-                      <div className="bg-slate-50 rounded p-1">
-                        <span className="text-[9px] text-slate-500 block">Còn lại</span>
-                        <strong className={`font-mono text-[11px] ${remaining < 0 ? 'text-emerald-700 font-bold' : remaining > 0 ? 'text-rose-600' : 'text-slate-500'}`}>
+                      <div className="px-1">
+                        <span className="text-[10px] text-slate-500 block">Còn thiếu</span>
+                        <strong className={`font-tabular text-[11px] ${remaining < 0 ? 'text-emerald-700' : remaining > 0 ? 'text-rose-600' : 'text-slate-500'}`}>
                           {remaining < 0 ? `-${formatProgressCompact(Math.abs(remaining))}` : remaining > 0 ? formatProgressCompact(remaining) : '0'}
                         </strong>
                       </div>
@@ -776,38 +725,32 @@ export default function EmployeeTable({
                 );
               })}
 
-              {/* Hàng Tổng cộng cho Card View */}
-              <div className="p-2.5 rounded-xl border border-emerald-600 bg-emerald-50/80 shadow-xs space-y-1.5 font-black text-emerald-950">
-                <div className="flex items-center justify-between border-b border-emerald-200 pb-1">
-                  <h4 className="text-xs font-black uppercase tracking-wider text-emerald-900">Tổng</h4>
-                  <span className="text-[10px] text-emerald-800 font-bold">{filteredEmployees.length} nhân viên</span>
+              {/* Hàng Tổng cho Card View */}
+              <div className={`p-3 rounded-xl border space-y-2 font-bold text-slate-900 ${
+                isTetTheme ? 'border-[#D9B66F]/60 bg-[#FFF3EC]/70' : 'border-slate-300 bg-slate-50'
+              }`}>
+                <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                  <h4 className="text-xs font-bold text-slate-900">Tổng</h4>
+                  <span className="text-[11px] text-slate-600 font-medium">{filteredEmployees.length} nhân viên</span>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5 text-center text-[10.5px]">
-                  <div className={`rounded p-1 border ${
-                    isTotalPassingCycle ? 'bg-white border-emerald-200/80' : 'bg-red-50/80 border-red-200'
-                  }`}>
-                    <span className={`text-[9px] block ${
-                      isTotalPassingCycle ? 'text-emerald-800' : 'text-red-700 font-bold'
-                    }`}>Tiến độ</span>
-                    <strong className={`font-mono text-[10.5px] whitespace-nowrap ${
-                      isTotalPassingCycle ? 'text-emerald-900' : 'text-red-700 font-black'
+                <div className="grid grid-cols-3 divide-x divide-slate-200 text-center text-[11px]">
+                  <div className="px-1">
+                    <span className="text-[10px] font-medium text-slate-500 block">Tiến độ</span>
+                    <strong className={`font-tabular text-[11px] whitespace-nowrap ${
+                      isTotalPassingCycle ? 'text-slate-900' : 'text-rose-600'
                     }`}>
                       {formatProgressCompact(totalActual)} / {formatProgressCompact(totalTarget)}
                     </strong>
                   </div>
-                  <div className={`rounded p-1 border ${
-                    isTotalPassingCycle ? 'bg-white border-emerald-200/80' : 'bg-red-50/80 border-red-200'
-                  }`}>
-                    <span className={`text-[9px] block ${
-                      isTotalPassingCycle ? 'text-slate-500' : 'text-red-600 font-bold'
-                    }`}>% Đạt</span>
-                    <strong className={`font-mono text-[11px] ${isTotalPassingCycle ? 'text-emerald-700' : 'text-red-600 font-black'}`}>
-                      {totalCompletionRate.toFixed(1)}%
+                  <div className="px-1">
+                    <span className="text-[10px] font-medium text-slate-500 block">Hoàn Thành</span>
+                    <strong className={`font-tabular text-[11px] ${isTotalPassingCycle ? 'text-emerald-700' : 'text-rose-600'}`}>
+                      {formatPercent(totalCompletionRate)}
                     </strong>
                   </div>
-                  <div className="bg-white rounded p-1 border border-emerald-200/80">
-                    <span className="text-[9px] text-slate-500 block">Còn lại</span>
-                    <strong className={`font-mono text-[11px] ${totalRemaining < 0 ? 'text-emerald-700 font-bold' : totalRemaining > 0 ? 'text-rose-600' : 'text-slate-500'}`}>
+                  <div className="px-1">
+                    <span className="text-[10px] font-medium text-slate-500 block">Còn thiếu</span>
+                    <strong className={`font-tabular text-[11px] ${totalRemaining < 0 ? 'text-emerald-700' : totalRemaining > 0 ? 'text-rose-600' : 'text-slate-500'}`}>
                       {totalRemaining < 0 ? `-${formatProgressCompact(Math.abs(totalRemaining))}` : totalRemaining > 0 ? formatProgressCompact(totalRemaining) : '0'}
                     </strong>
                   </div>
@@ -890,6 +833,7 @@ export function EmployeeActivationTable({
   currentUserName,
   userRole,
 }: EmployeeTableProps) {
+  const { isTetTheme } = useAppTheme();
   const printRef = useRef<HTMLDivElement>(null);
   const [exporting, setExporting] = useState(false);
   const [isExportingPDF, setIsExportingPDF] = useState(false);
@@ -1416,78 +1360,83 @@ export function EmployeeActivationTable({
   };
 
   const handleExportImage = async () => {
-    if (!printRef.current) return;
-    setExporting(true);
-
     const originalNode = printRef.current;
-    
-    // Save original styles of the live DOM elements
-    const originalWidth = originalNode.style.width;
-    const originalMaxHeight = originalNode.style.maxHeight;
-    const originalOverflow = originalNode.style.overflow;
-    
-    // Find nested scrollable wrappers
-    const scrollContainers = originalNode.querySelectorAll('.overflow-x-auto, .overflow-y-auto');
-    const originalScrollStyles = Array.from(scrollContainers).map((el) => {
-      const htmlEl = el as HTMLElement;
-      return {
-        element: htmlEl,
-        overflow: htmlEl.style.overflow,
-        overflowX: htmlEl.style.overflowX,
-        overflowY: htmlEl.style.overflowY,
-        width: htmlEl.style.width,
-        maxHeight: htmlEl.style.maxHeight,
-      };
-    });
+    if (!originalNode) return;
 
-    // Apply temporary layout expansion styles directly to the live DOM
-    originalNode.style.width = '1200px';
-    originalNode.style.maxHeight = 'none';
-    originalNode.style.overflow = 'visible';
-    
-    scrollContainers.forEach((el) => {
-      const htmlEl = el as HTMLElement;
-      htmlEl.style.overflow = 'visible';
-      htmlEl.style.overflowX = 'visible';
-      htmlEl.style.overflowY = 'visible';
-      htmlEl.style.width = '100%';
-      htmlEl.style.maxHeight = 'none';
-    });
+    setExporting(true);
+    let exportNode: HTMLElement | null = null;
 
     try {
-      // Small pause for the browser to register visual style updates and paint
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      
-      const dataUrl = await toPng(originalNode, {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      exportNode = originalNode.cloneNode(true) as HTMLElement;
+      Object.assign(exportNode.style, {
+        position: 'fixed',
+        left: '-100000px',
+        top: '0',
+        zIndex: '-1',
+        width: '1200px',
+        height: 'auto',
+        maxHeight: 'none',
+        overflow: 'visible',
+        margin: '0',
         backgroundColor: '#ffffff',
-        cacheBust: true,
       });
-      
-      const link = document.createElement('a');
-      link.download = `Danh_Sach_Kich_Hoat_${viewingEmpName || 'NV'}.png`;
-      link.href = dataUrl;
-      link.click();
+
+      const tableWrapper = exportNode.querySelector<HTMLElement>('#employee-activation-table-capture');
+      const table = tableWrapper?.querySelector('table') || exportNode.querySelector('table');
+      const tableBody = table?.tBodies[0] || null;
+      const pageRows = Array.from(tableBody?.rows || []) as HTMLElement[];
+      if (pageRows.length === 0 || !tableBody) return;
+
+      tableWrapper?.querySelectorAll<HTMLElement>('.overflow-x-auto, .overflow-y-auto').forEach((el) => {
+        el.style.overflow = 'visible';
+        el.style.overflowX = 'visible';
+        el.style.overflowY = 'visible';
+        el.style.width = '100%';
+        el.style.height = 'auto';
+        el.style.maxHeight = 'none';
+        el.style.flex = 'none';
+      });
+      document.body.appendChild(exportNode);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+
+      const maxRowHeight = pageRows.reduce((max, row) => Math.max(max, row.getBoundingClientRect().height), 0);
+      const pageSize = Math.max(1, Math.min(160, Math.floor(16000 / Math.max(maxRowHeight, 1))));
+      const totalPages = Math.ceil(pageRows.length / pageSize);
+      tableBody.replaceChildren();
+
+      for (let pageIndex = 0; pageIndex < totalPages; pageIndex++) {
+        const rows = pageRows.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize);
+        tableBody.replaceChildren(...rows);
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+
+        const width = Math.ceil(Math.max(1200, exportNode.scrollWidth, exportNode.getBoundingClientRect().width));
+        const height = Math.ceil(Math.max(exportNode.scrollHeight, exportNode.getBoundingClientRect().height));
+        const dataUrl = await toPng(exportNode, {
+          backgroundColor: '#ffffff',
+          cacheBust: true,
+          pixelRatio: 1,
+          width,
+          height,
+          canvasWidth: width,
+          canvasHeight: height,
+        });
+
+        const link = document.createElement('a');
+        link.download = 'Danh_Sach_Kich_Hoat_' + (viewingEmpName || 'NV').trim().replace(/\s+/g, '_') + '_Trang_' + String(pageIndex + 1).padStart(2, '0') + '.png';
+        link.href = dataUrl;
+        link.click();
+        await new Promise((resolve) => setTimeout(resolve, 180));
+      }
     } catch (err) {
       console.error('Lỗi xuất ảnh kích hoạt:', err);
     } finally {
-      // Restore original live DOM styles perfectly
-      originalNode.style.width = originalWidth;
-      originalNode.style.maxHeight = originalMaxHeight;
-      originalNode.style.overflow = originalOverflow;
-      
-      originalScrollStyles.forEach((cfg) => {
-        cfg.element.style.overflow = cfg.overflow;
-        cfg.element.style.overflowX = cfg.overflowX;
-        cfg.element.style.overflowY = cfg.overflowY;
-        cfg.element.style.width = cfg.width;
-        cfg.element.style.maxHeight = cfg.maxHeight;
-      });
-      
+      exportNode?.remove();
       setExporting(false);
     }
   };
 
-  const formatCustomerName = (name: string) => {
+  const formatCustomerName = (name: string, isMobile = false) => {
     if (!name) return 'N/A';
     const index = name.indexOf('(');
     if (index !== -1) {
@@ -1495,12 +1444,12 @@ export function EmployeeActivationTable({
       const shopName = name.substring(index).trim();
       return (
         <div className="flex flex-col">
-          <span className="text-[11px] font-semibold text-slate-500 leading-tight">{mainName}</span>
-          <span className="text-[13.5px] font-extrabold text-slate-900 leading-snug mt-0.5">{shopName}</span>
+          <span className={`${isMobile ? 'text-[8.5px]' : 'text-[11px]'} font-semibold text-slate-500 leading-tight`}>{mainName}</span>
+          <span className={`${isMobile ? 'text-[9.5px]' : 'text-[12.5px] md:text-[13px]'} font-extrabold text-slate-900 leading-snug mt-0.5`}>{shopName}</span>
         </div>
       );
     }
-    return <span className="text-[13.5px] font-extrabold text-slate-900">{name}</span>;
+    return <span className={`${isMobile ? 'text-[9.5px]' : 'text-[12.5px] md:text-[13px]'} font-extrabold text-slate-900`}>{name}</span>;
   };
 
   const renderZaloModal = () => {
@@ -1565,7 +1514,11 @@ export function EmployeeActivationTable({
           className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden outline-none"
         >
           {/* Header */}
-          <div className="bg-gradient-to-r from-emerald-600 to-teal-600 px-6 py-4 flex items-center justify-between text-white">
+          <div className={`px-6 py-4 flex items-center justify-between text-white ${
+            isTetTheme
+              ? 'bg-gradient-to-r from-[#078D68] to-[#0a7a5a] border-b border-[#D9B66F]/60'
+              : 'bg-gradient-to-r from-emerald-600 to-teal-600'
+          }`}>
             <div className="flex items-center gap-2">
               <ShoppingBag className="w-5 h-5 text-emerald-100" />
               <h3 className="text-sm font-bold uppercase tracking-wider">Thống kê mua hàng - 3 Tháng Liền Kề</h3>
@@ -2558,7 +2511,9 @@ export function EmployeeActivationTable({
       <div 
         id="employee-activation-detail-card" 
         ref={printRef} 
-        className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3 sm:p-5 -mx-1 sm:mx-0 overflow-visible"
+        className={`bg-white rounded-2xl border p-3 sm:p-5 -mx-1 sm:mx-0 overflow-visible ${
+          !exporting && isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]' : 'border-slate-200/90 shadow-xs'
+        }`}
       >
         {/* Header Section */}
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-b-slate-200">
@@ -2581,7 +2536,7 @@ export function EmployeeActivationTable({
               </button>
             )}
             <div className="min-w-0">
-              <h3 className="text-[10.5px] font-bold text-emerald-700 uppercase tracking-wider leading-tight">DANH SÁCH KÍCH HOẠT CHI TIẾT</h3>
+              <h3 className="text-[10.5px] font-bold text-emerald-700 uppercase tracking-wider leading-tight">Danh Sách Kích Hoạt Chi Tiết</h3>
               <h2 className="text-base sm:text-lg font-extrabold text-slate-900 leading-tight mt-0.5 truncate">{viewingEmpName === 'Tất cả' ? 'Toàn Bộ Nhân Viên' : viewingEmpName}</h2>
               {/* Dynamic current local timestamp placed right below the title */}
               <div className="text-[10px] text-emerald-700 font-mono tabular-nums mt-1 leading-none select-none">
@@ -2629,38 +2584,15 @@ export function EmployeeActivationTable({
         {!exporting && (
           <div className="space-y-2 my-3">
             {/* HÀNG 1 TRÊN MOBILE (4 bộ lọc ngang): Lịch VT | Số Ngành | Chuẩn DS | Khảo Sát (+ NV trên Desktop) */}
-            <div className="grid grid-cols-4 md:grid-cols-7 gap-1.5 sm:gap-2 w-full">
-              {/* Bộ lọc Nhân Viên (Desktop only; Mobile dùng nút lọc chân màn hình) */}
-              <div className="hidden md:block w-full">
-                {!isEmployeeView ? (
-                  <EmployeeSelect
-                    selectedEmployeeName={viewingEmpName || 'Tất cả'}
-                    onSelectEmployee={(val) => {
-                      setViewingEmpName(val);
-                      onSelectEmployee?.(val);
-                    }}
-                    availableEmployees={allEmployeeNamesInList}
-                    isEmployeeView={isEmployeeView}
-                    compact={true}
-                    buttonHeightClass="h-9"
-                    className="w-full"
-                  />
-                ) : (
-                  <div className="w-full h-9 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 flex items-center gap-1.5">
-                    <User className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span className="text-xs font-semibold text-slate-700 truncate block">
-                      {viewingEmpName || selectedEmployeeName}
-                    </span>
-                  </div>
-                )}
-              </div>
+            <div className="grid grid-cols-2 md:grid-cols-6 gap-2 w-full">
+
 
               {/* LỊCH VT */}
               <div className="relative w-full">
                 <select
                   value={selectedLichVT}
                   onChange={(e) => setSelectedLichVT(e.target.value)}
-                  className="w-full h-9 bg-white border border-slate-300 hover:border-emerald-500 text-slate-700 text-[11px] sm:text-xs font-semibold rounded-xl px-2 py-1 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 cursor-pointer transition-all truncate"
+                  className="w-full h-11 min-h-[44px] bg-white border border-slate-300 text-slate-700 text-xs font-medium rounded-lg px-2.5 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 cursor-pointer truncate"
                 >
                   <option value="Tất cả">Lịch: Tất cả</option>
                   {uniqueLichVT.map(sc => (
@@ -2674,7 +2606,7 @@ export function EmployeeActivationTable({
                 <button
                   type="button"
                   onClick={() => setIsNumSectorsDropdownOpen(!isNumSectorsDropdownOpen)}
-                  className="w-full h-9 bg-white border border-slate-300 hover:border-emerald-500 text-slate-700 text-[11px] sm:text-xs font-semibold rounded-xl px-2 py-1 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 flex items-center justify-between cursor-pointer select-none transition-all"
+                  className="w-full h-11 min-h-[44px] bg-white border border-slate-300 text-slate-700 text-xs font-medium rounded-lg px-2.5 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 flex items-center justify-between cursor-pointer select-none"
                 >
                   <span className="truncate">{getNumSectorsButtonText()}</span>
                   <ChevronDown className="w-3 h-3 ml-1 text-slate-500 shrink-0" />
@@ -2728,7 +2660,7 @@ export function EmployeeActivationTable({
                 <select
                   value={selectedDatChuandDS}
                   onChange={(e) => setSelectedDatChuandDS(e.target.value)}
-                  className="w-full h-9 bg-white border border-slate-300 hover:border-emerald-500 text-slate-700 text-[10.5px] sm:text-xs font-semibold rounded-xl px-1.5 sm:px-2 py-1 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 cursor-pointer transition-all truncate"
+                  className="w-full h-11 min-h-[44px] bg-white border border-slate-300 text-slate-700 text-xs font-medium rounded-lg px-2.5 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 cursor-pointer truncate"
                 >
                   <option value="Tất cả">DS: Tất cả</option>
                   <option value="Đạt">DS: Đạt</option>
@@ -2741,7 +2673,7 @@ export function EmployeeActivationTable({
                 <select
                   value={selectedSurveyStatus}
                   onChange={(e) => setSelectedSurveyStatus(e.target.value as 'Tất cả' | 'Đã khảo sát' | 'Chưa khảo sát')}
-                  className="w-full h-9 bg-white border border-slate-300 hover:border-emerald-500 text-slate-700 text-[10.5px] sm:text-xs font-semibold rounded-xl px-1.5 sm:px-2 py-1 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 cursor-pointer transition-all truncate"
+                  className="w-full h-11 min-h-[44px] bg-white border border-slate-300 text-slate-700 text-xs font-medium rounded-lg px-2.5 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 cursor-pointer truncate"
                 >
                   <option value="Tất cả">KS: Tất cả</option>
                   <option value="Đã khảo sát">Đã KS</option>
@@ -2750,7 +2682,7 @@ export function EmployeeActivationTable({
               </div>
 
               {/* TÌM KH + ĐẶT LẠI (trên cùng 1 hàng cho mobile qua col-span-4, hoặc col riêng trên Desktop) */}
-              <div className="col-span-4 md:col-span-2 flex items-center gap-1.5 sm:gap-2">
+              <div className="col-span-2 md:col-span-2 flex items-center gap-2">
                 <div className="relative flex-1 min-w-0">
                   <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
                   <input
@@ -2758,7 +2690,7 @@ export function EmployeeActivationTable({
                     placeholder="Tìm KH..."
                     value={activationSearch}
                     onChange={(e) => setActivationSearch(e.target.value)}
-                    className="h-9 w-full bg-white border border-slate-300 hover:border-emerald-500 text-slate-800 text-xs rounded-xl pl-8 pr-2.5 py-1 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 placeholder-slate-400 transition-all"
+                    className="h-11 min-h-[44px] w-full bg-white border border-slate-300 text-slate-800 text-xs rounded-lg pl-9 pr-2.5 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 placeholder-slate-400"
                   />
                 </div>
 
@@ -2775,7 +2707,7 @@ export function EmployeeActivationTable({
                     setSelectedSurveyStatus('Tất cả');
                     setActivationSearch('');
                   }}
-                  className="h-9 bg-white hover:bg-slate-50 border border-slate-300 hover:border-emerald-500 text-slate-700 hover:text-emerald-700 text-xs font-semibold rounded-xl px-2.5 flex items-center justify-center gap-1 cursor-pointer transition-all active:scale-95 shrink-0 whitespace-nowrap"
+                  className="h-11 min-h-[44px] bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-medium rounded-lg px-3 flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
                   title="Đặt lại tất cả bộ lọc"
                 >
                   <RotateCcw className="w-3.5 h-3.5 text-slate-500 shrink-0" />
@@ -2784,42 +2716,40 @@ export function EmployeeActivationTable({
               </div>
             </div>
 
-            {/* NHÓM HÀNH ĐỘNG XUẤT DỮ LIỆU: Xuất Hình & Xuất PDF trên cùng 1 hàng */}
-            <div className="grid grid-cols-2 gap-2 w-full">
-              <button
-                type="button"
-                onClick={handleExportImage}
+            {/* Chọn định dạng xuất */}
+            <div className="relative w-full">
+              <Download className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
+              
+              <select
+                aria-label="Chọn định dạng: Xuất PDF hoặc Xuất Hình" title="Xuất PDF hoặc Xuất Hình"
+                value=""
                 disabled={exporting}
-                className="h-9 w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                onChange={(e) => {
+                  const format = e.currentTarget.value;
+                  if (format === 'image') void handleExportImage();
+                  if (format === 'pdf') void handleExportPDF();
+                }}
+                className="h-11 min-h-[44px] w-full appearance-none bg-white border border-slate-300 text-slate-700 text-xs font-medium rounded-lg pl-10 pr-10 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 cursor-pointer disabled:opacity-50"
               >
-                <Download className="w-3.5 h-3.5 shrink-0" />
-                <span>Xuất Hình</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleExportPDF}
-                disabled={exporting}
-                className="h-9 w-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5 shrink-0" />
-                <span>Xuất PDF</span>
-              </button>
+                <option value="" disabled></option>
+                <option value="pdf">Xuất PDF</option>
+                <option value="image">Xuất Hình</option>
+              </select>
             </div>
           </div>
         )}
 
         {/* Desktop View */}
         <div className="hidden md:block overflow-x-auto select-none rounded-lg border border-slate-200">
-          <table className="w-full text-left border-collapse table-auto text-[11px] sm:text-xs border border-slate-200">
+          <table className="app-data-table w-full text-left border-collapse table-auto text-[11px] sm:text-xs border border-slate-200">
             <thead>
-              <tr className="border-b border-emerald-500 text-emerald-800 font-extrabold tracking-wider uppercase bg-slate-100">
-                <th className="py-2.5 px-1.5 w-[22%] rounded-l-lg leading-tight text-center border border-slate-200">Tên Khách Hàng</th>
-                <th className="py-2.5 px-1 text-center leading-tight border border-slate-200">DS<br/>TRUNG<br/>BÌNH</th>
-                <th className="py-2.5 px-1 text-center leading-tight border border-slate-200">ĐẠT<br/>CHUẨN</th>
-                <th className="py-2.5 px-1 text-center leading-tight w-[60px] whitespace-nowrap border border-slate-200">SỐ NH</th>
+              <tr className="border-b border-slate-200 text-slate-700 font-bold text-xs md:text-sm lg:text-[15px] bg-slate-50">
+                <th className="py-3 px-1.5 w-[22%] leading-tight text-center border border-slate-200">Tên Khách Hàng</th>
+                <th className="py-3 px-1 text-center leading-tight border border-slate-200">DS<br/>Trung<br/>Bình</th>
+                <th className="py-3 px-1 text-center leading-tight border border-slate-200">Đạt<br/>Chuẩn</th>
+                <th className="py-3 px-1 text-center leading-tight w-[60px] whitespace-nowrap border border-slate-200">Số NH</th>
                 {displayKeys.map((key) => (
-                  <th key={key} className="py-2.5 px-0.5 text-center font-bold font-sans text-emerald-800 leading-tight border border-slate-200" title={key}>
+                  <th key={key} className="py-3 px-0.5 text-center font-bold font-sans text-slate-700 leading-tight border border-slate-200" title={key}>
                     {key === 'NON WM' ? <>NON<br/>WM</> : key === 'KHMH Tháng' ? <>KHMH<br/>Tháng</> : key === 'KHKH HRC' ? <>KHKH<br/>HRC</> : key}
                   </th>
                 ))}
@@ -2964,7 +2894,9 @@ export function EmployeeActivationTable({
         </div>
 
         {/* Mobile Statistics Panel */}
-        <div className="block md:hidden mb-4 p-3 bg-white rounded-xl border border-slate-200 space-y-2 text-xs shadow-sm">
+        <div className={`block md:hidden mb-4 p-3 rounded-xl border space-y-2 text-xs shadow-sm ${
+          isTetTheme ? 'bg-[#FFF9F4] border-[#D9B66F]/50' : 'bg-white border-slate-200'
+        }`}>
           <div className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider mb-1 font-mono">Thống kê hoạt động (theo bộ lọc)</div>
           <div className="grid grid-cols-2 gap-2 text-[11px]">
             <div className="bg-slate-50 p-2 rounded border border-slate-200">
@@ -3010,7 +2942,7 @@ export function EmployeeActivationTable({
 
         {/* Mobile View (Bảng vừa vặn 100% màn hình, cố định 2 hàng: tiêu đề và thống kê số liệu liền kề khi vuốt lên) */}
         <div className="block md:hidden w-full select-none rounded-xl border border-slate-200 bg-white shadow-xs overflow-visible">
-          <table className="w-full table-fixed text-left border-separate border-spacing-0 text-[10px] border border-slate-200">
+          <table className="app-data-table w-full table-fixed text-left border-separate border-spacing-0 text-[10px] border border-slate-200">
             <colgroup>
               <col style={{ width: displayKeys.length > 7 ? '34%' : '37%' }} />
               {displayKeys.map((key) => (
@@ -3022,20 +2954,20 @@ export function EmployeeActivationTable({
             </colgroup>
             {/* 2 hàng cố định lần lượt ngay bên dưới thanh thông báo khi vuốt lên: Hàng 1 (Tiêu đề cột) + Hàng 2 (Thống kê số liệu) */}
             <thead 
-              className="sticky z-20 shadow-xs bg-slate-100" 
+              className="sticky z-20 shadow-xs bg-slate-50" 
               style={{ top: 'var(--app-header-bottom, 54px)' }}
             >
               {/* Hàng 1: Hàng tên đề các cột: Khách Hàng, CLF, VFM, MCC... Cố định sát mép dưới thanh thông báo */}
-              <tr className="border-b border-emerald-500 text-emerald-800 font-extrabold tracking-wider uppercase bg-slate-100">
+              <tr className="border-b border-slate-200 text-slate-700 font-bold bg-slate-50">
                 <th 
-                  className="py-1.5 px-1 text-left border border-slate-200 bg-slate-100 font-extrabold text-[9.5px] sm:text-[10px] text-emerald-800 uppercase tracking-tight"
+                  className="py-2 px-1 text-left border border-slate-200 bg-slate-50 font-bold text-[10.5px] text-slate-700"
                 >
                   Khách Hàng
                 </th>
                 {displayKeys.map((key) => (
                   <th
                     key={key}
-                    className="py-1.5 px-0 text-center font-bold font-sans text-emerald-800 leading-tight border border-slate-200 text-[7.5px] sm:text-[8.5px] bg-slate-100"
+                    className="py-2 px-0 text-center font-bold font-sans text-slate-700 leading-tight border border-slate-200 text-[9px] sm:text-[9.5px] bg-slate-50"
                     title={key}
                   >
                     {key === 'NON WM' ? <>NON<br/>WM</> : key === 'KHMH Tháng' ? <>KHMH<br/>Tháng</> : key === 'KHKH HRC' ? <>HRC</> : key}
@@ -3096,8 +3028,8 @@ export function EmployeeActivationTable({
                       <td className="py-1.5 px-1 font-bold text-slate-800 bg-white border border-slate-200 align-top">
                         <div className="flex flex-col gap-1">
                           {/* Tên Khách Hàng */}
-                          <div className="text-[10px] sm:text-[10.5px] font-extrabold text-slate-900 leading-snug break-words line-clamp-2">
-                            {formatCustomerName(getRowVal(row, metadataKeysMap.nameColKey, 'N/A'))}
+                          <div className="text-[9.5px] font-extrabold text-slate-900 leading-snug break-words line-clamp-2">
+                            {formatCustomerName(getRowVal(row, metadataKeysMap.nameColKey, 'N/A'), true)}
                           </div>
 
                           {/* Nút Chi tiết & Khảo Sát cùng 1 hàng */}
@@ -3216,13 +3148,13 @@ export function EmployeeActivationTable({
                     </div>
 
                     {/* Table */}
-                    <table className="w-full text-left border-collapse table-auto text-xs border border-black">
+                    <table className="app-data-table pdf-print-table w-full text-left border-collapse table-auto text-xs border border-black">
                       <thead>
                         <tr className="border-b border-black text-black font-extrabold uppercase bg-neutral-100 text-[10px]">
                           <th className="py-2 px-2 text-center border border-black leading-tight">Tên Khách Hàng</th>
-                          <th className="py-2 px-1.5 text-center border border-black leading-tight">DS TRUNG BÌNH</th>
-                          <th className="py-2 px-1.5 text-center border border-black leading-tight">ĐẠT CHUẨN</th>
-                          <th className="py-2 px-1.5 text-center border border-black leading-tight w-[60px] whitespace-nowrap">SỐ NH</th>
+                          <th className="py-2 px-1.5 text-center border border-black leading-tight">DS Trung Bình</th>
+                          <th className="py-2 px-1.5 text-center border border-black leading-tight">Đạt Chuẩn</th>
+                          <th className="py-2 px-1.5 text-center border border-black leading-tight w-[60px] whitespace-nowrap">Số NH</th>
                           {displayKeys.map((key) => (
                             <th key={key} className="py-2 px-1 text-center font-bold border border-black leading-tight text-[9px]">
                               {key === 'NON WM' ? 'NON WM' : key === 'KHMH Tháng' ? 'KHMH Tháng' : key === 'KHKH HRC' ? 'KHKH HRC' : key}
@@ -3329,19 +3261,22 @@ export function EmployeeActivationTable({
   return (
     <div 
       id="employee-activation-card" 
-      className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3 sm:p-4 md:p-5 -mx-1 sm:mx-0 overflow-hidden"
+      className={`relative overflow-hidden bg-white rounded-xl border p-3.5 sm:p-5 ${
+        isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]' : 'border-slate-200'
+      }`}
     >
+      <TetCardAccent />
         {/* Row 1: Title + Action Buttons compact, Search below */}
         <div className="flex flex-col gap-2.5 mb-3 sm:mb-4">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm sm:text-xl lg:text-2xl font-black text-slate-900 uppercase tracking-wider truncate">
-              KÍCH HOẠT KHÁCH HÀNG
+            <h3 className="text-sm sm:text-lg font-bold text-slate-900 truncate">
+              Kích hoạt khách hàng
             </h3>
 
             {!isEmployeeView && (
               <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 {/* Search on Desktop stays inline */}
-                <div className="hidden md:block relative w-56">
+                <div className="hidden">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
                   <input
                     type="text"
@@ -3361,7 +3296,7 @@ export function EmployeeActivationTable({
                       setViewingEmpName('Tất cả');
                     }
                   }}
-                  className="h-9 px-2.5 sm:px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] sm:text-xs font-bold rounded-xl flex items-center justify-center gap-1 transition-all cursor-pointer active:scale-95 shrink-0 whitespace-nowrap"
+                  className="min-h-[44px] h-11 px-3 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
                   title="Mở danh sách khách hàng kích hoạt"
                 >
                   <List className="w-3.5 h-3.5 shrink-0" />
@@ -3372,29 +3307,29 @@ export function EmployeeActivationTable({
                   type="button"
                   onClick={() => handleShareZalo()}
                   disabled={isSharingZalo}
-                  className="h-9 px-2.5 sm:px-3 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer shrink-0 active:scale-95 disabled:opacity-50 whitespace-nowrap"
+                  className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] w-11 h-11 sm:w-9 sm:h-9 bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-50"
                   title="Gửi nhanh toàn bộ bảng kích hoạt qua Zalo"
+                  aria-label="Gửi nhanh toàn bộ bảng kích hoạt qua Zalo"
                 >
                   {isSharingZalo ? (
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600 shrink-0" />
+                    <RefreshCw className="w-4 h-4 animate-spin text-[#0068FF] shrink-0" />
                   ) : (
-                    <ZaloIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <ZaloIcon className="w-5 h-5 shrink-0" />
                   )}
-                  <span>{isSharingZalo ? 'Đang tạo...' : 'Gửi Zalo'}</span>
                 </button>
               </div>
             )}
           </div>
 
           {!isEmployeeView && (
-            <div className="md:hidden relative w-full">
+            <div className="hidden">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
               <input
                 type="text"
                 placeholder="Tìm tên nhân viên..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="h-9 w-full bg-slate-50 border border-slate-200 text-slate-800 text-xs rounded-xl pl-8 pr-4 outline-none focus:ring-1 focus:ring-emerald-500 focus:bg-white placeholder-slate-400"
+                className="min-h-[44px] h-11 w-full bg-slate-50 border border-slate-200 text-slate-800 text-xs rounded-xl pl-8 pr-4 outline-none focus:ring-1 focus:ring-emerald-500 focus:bg-white placeholder-slate-400"
               />
             </div>
           )}
@@ -3402,71 +3337,68 @@ export function EmployeeActivationTable({
 
         {/* BẢNG TIẾN ĐỘ KÍCH HOẠT TỪNG NHÂN VIÊN (Chỉ chụp phần Bảng khi gửi Zalo) */}
         {(() => {
-          const nameColWidth = '21.4%';
-          const progressColWidth = '12%';
-          const rateColWidth = '7.1%';
-          const remainingColWidth = '7.1%';
+          const nameColWidth = '20.5%';
+          const progressColWidth = '11%';
+          const rateColWidth = '8.5%';
+          const remainingColWidth = '7%';
 
           return (
             <div 
               id="employee-activation-table-capture"
-              className="w-full overflow-x-auto border border-slate-200 rounded-xl shadow-xs bg-white"
+              className="w-full overflow-x-auto overflow-y-hidden border border-slate-200 rounded-xl bg-white"
             >
-              <table className="w-full table-fixed text-left border-collapse border border-slate-200">
+              <table className="app-data-table w-full md:min-w-[820px] xl:min-w-full table-fixed text-left border-collapse">
                 <colgroup>
                   <col style={{ width: nameColWidth }} />
-                  {/* 3 Ngành Hàng: Tiến Độ (12%), % Đạt (7.1%), Thiếu (7.1%) */}
                   <col style={{ width: progressColWidth }} />
                   <col style={{ width: rateColWidth }} />
                   <col style={{ width: remainingColWidth }} />
-                  {/* 4 Ngành Hàng: Tiến Độ (12%), % Đạt (7.1%), Thiếu (7.1%) */}
                   <col style={{ width: progressColWidth }} />
                   <col style={{ width: rateColWidth }} />
                   <col style={{ width: remainingColWidth }} />
-                  {/* KH Đạt Chuẩn: Tiến Độ (12%), % Đạt (7.1%), Thiếu (7.1%) */}
                   <col style={{ width: progressColWidth }} />
                   <col style={{ width: rateColWidth }} />
                   <col style={{ width: remainingColWidth }} />
                 </colgroup>
                 <thead>
-                  <tr className="bg-slate-100 text-emerald-800 text-[10px] sm:text-xs md:text-sm font-black tracking-wider border-b border-slate-200">
-                    <th rowSpan={2} className="py-2 sm:py-2.5 px-1 sm:px-2 font-black uppercase tracking-tight border border-slate-200 text-center align-middle bg-slate-100">
-                      Nhân Viên
+                  <tr className="bg-slate-50 text-slate-700 text-[9.5px] sm:text-xs md:text-sm lg:text-[15px] font-bold border-b border-slate-200">
+                    <th rowSpan={2} className="py-2.5 sm:py-3 px-1.5 sm:px-2 font-bold border-r border-b border-slate-200 text-center align-middle bg-slate-50 text-slate-700">
+                      Nhân viên
                     </th>
-                    <th colSpan={3} className="py-1.5 sm:py-2 px-0.5 text-center font-black uppercase tracking-tight leading-tight border border-slate-200">
-                      <span className="hidden sm:inline">Kích Hoạt </span>3 Ngành Hàng
+                    <th colSpan={3} className="py-2 sm:py-2.5 px-0.5 text-center font-bold leading-tight border-r border-b border-slate-200">
+                      <span className="hidden sm:inline">Kích hoạt </span>3 ngành hàng
                     </th>
-                    <th colSpan={3} className="py-1.5 sm:py-2 px-0.5 text-center font-black uppercase tracking-tight leading-tight border border-slate-200">
-                      <span className="hidden sm:inline">Kích Hoạt </span>4 Ngành Hàng
+                    <th colSpan={3} className="py-2 sm:py-2.5 px-0.5 text-center font-bold leading-tight border-r border-b border-slate-200">
+                      <span className="hidden sm:inline">Kích hoạt </span>4 ngành hàng
                     </th>
-                    <th colSpan={3} className="py-1.5 sm:py-2 px-0.5 text-center font-black uppercase tracking-tight leading-tight border border-slate-200">
-                      KH Đạt Chuẩn
+                    <th colSpan={3} className="py-2 sm:py-2.5 px-0.5 text-center font-bold leading-tight border-b border-slate-200">
+                      KH đạt chuẩn
                     </th>
                   </tr>
-                  <tr className="bg-slate-50 text-emerald-700 text-[8px] sm:text-[11px] md:text-xs font-bold tracking-tight border-b border-slate-200">
-                    {/* 3 Ngành Hàng */}
-                    <th className="py-1.5 px-0.5 text-center border border-slate-200 leading-tight">Tiến Độ</th>
-                    <th className="py-1.5 px-0.5 text-center border border-slate-200 leading-tight">% Đạt</th>
-                    <th className="py-1.5 px-0.5 text-center border border-slate-200 leading-tight">
-                      <span className="hidden sm:inline">Còn </span>Thiếu
+                  <tr className="bg-slate-50 text-slate-700 text-[9.5px] sm:text-xs md:text-sm lg:text-[15px] font-bold border-b border-slate-200">
+                    {/* 3 Ngành hàng */}
+                    <th className="py-2 px-0.5 text-center border-b border-slate-200 leading-tight">Tiến độ</th>
+                    <th className="py-2 px-0.5 text-center border-b border-slate-200 leading-tight">Hoàn Thành</th>
+                    <th className="py-2 px-0.5 text-center border-r border-b border-slate-200 leading-tight">
+                      <span className="hidden sm:inline">Còn </span>thiếu
                     </th>
 
-                    {/* 4 Ngành Hàng */}
-                    <th className="py-1.5 px-0.5 text-center border border-slate-200 leading-tight">Tiến Độ</th>
-                    <th className="py-1.5 px-0.5 text-center border border-slate-200 leading-tight">% Đạt</th>
-                    <th className="py-1.5 px-0.5 text-center border border-slate-200 leading-tight">
-                      <span className="hidden sm:inline">Còn </span>Thiếu
+                    {/* 4 Ngành hàng */}
+                    <th className="py-2 px-0.5 text-center border-b border-slate-200 leading-tight">Tiến độ</th>
+                    <th className="py-2 px-0.5 text-center border-b border-slate-200 leading-tight">Hoàn Thành</th>
+                    <th className="py-2 px-0.5 text-center border-r border-b border-slate-200 leading-tight">
+                      <span className="hidden sm:inline">Còn </span>thiếu
                     </th>
 
-                    {/* KH Đạt Chuẩn */}
-                    <th className="py-1.5 px-0.5 text-center border border-slate-200 leading-tight">Tiến Độ</th>
-                    <th className="py-1.5 px-0.5 text-center border border-slate-200 leading-tight">% Đạt</th>
-                    <th className="py-1.5 px-0.5 text-center border border-slate-200 leading-tight">
-                      <span className="hidden sm:inline">Còn </span>Thiếu
+                    {/* KH đạt chuẩn */}
+                    <th className="py-2 px-0.5 text-center border-b border-slate-200 leading-tight">Tiến độ</th>
+                    <th className="py-2 px-0.5 text-center border-b border-slate-200 leading-tight">Hoàn Thành</th>
+                    <th className="py-2 px-0.5 text-center border-b border-slate-200 leading-tight">
+                      <span className="hidden sm:inline">Còn </span>thiếu
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 text-xs md:text-base text-slate-700 bg-white">
+                <tbody className="divide-y divide-slate-200 text-[8.5px] sm:text-[11px] md:text-[13px] lg:text-sm text-slate-700 bg-white">
                   {filteredEmployees.length > 0 ? (
                     filteredEmployees.map((emp) => {
                       const k3Rate = clampedRate(emp.k3Actual, emp.k3Target);
@@ -3487,47 +3419,47 @@ export function EmployeeActivationTable({
                           key={emp.name}
                           onClick={() => onSelectEmployee(isSelectedInFilter ? 'Tất cả' : emp.name)}
                           className={`hover:bg-slate-50 transition-colors cursor-pointer ${
-                            isSelectedInFilter ? 'bg-emerald-50/20' : ''
+                            isSelectedInFilter ? 'bg-emerald-50/40' : ''
                           }`}
                         >
-                          <td className={`py-1.5 sm:py-2.5 px-1 sm:px-2 font-bold text-slate-800 border border-slate-200 overflow-hidden ${
-                            isSelectedInFilter ? 'bg-emerald-100' : 'bg-white'
+                          <td className={`py-2 sm:py-2.5 md:py-3 px-1 sm:px-2 font-semibold text-slate-800 border-r border-slate-200 overflow-hidden ${
+                            isSelectedInFilter ? 'bg-emerald-50' : 'bg-white'
                           }`}>
-                            <div className="truncate text-[9.5px] sm:text-xs md:text-sm font-bold text-slate-800" title={cleanEmployeeName(emp.name)}>
+                            <div className="truncate text-[8.5px] sm:text-[11px] md:text-[13px] lg:text-sm font-semibold text-slate-800" title={cleanEmployeeName(emp.name)}>
                               {cleanEmployeeName(emp.name)}
                             </div>
                           </td>
 
-                          {/* 3 Ngành Hàng */}
-                          <td className="py-1.5 sm:py-2.5 px-0.5 text-center border border-slate-200 font-bold font-sans tabular-nums text-[8.5px] sm:text-[11.5px] md:text-xs text-slate-800 bg-slate-50/50">
+                          {/* 3 Ngành hàng */}
+                          <td className="py-2 sm:py-2.5 md:py-3 px-0.5 text-center font-semibold font-tabular text-[8.5px] sm:text-[11px] md:text-[13px] lg:text-sm leading-tight text-slate-800">
                             <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{emp.k3Actual}/{emp.k3Target}</span>
                           </td>
-                          <td className={`py-1.5 sm:py-2.5 px-0.5 text-center border border-slate-200 font-bold font-sans tabular-nums text-[8px] sm:text-[11.5px] md:text-xs bg-slate-50/50 ${k3Rate >= 100 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                            <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{k3Rate.toFixed(0)}%</span>
+                          <td className={`py-2 sm:py-2.5 md:py-3 px-0.5 text-center font-semibold font-tabular text-[8.5px] sm:text-[11px] md:text-[13px] lg:text-sm leading-tight ${k3Rate >= 100 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                            <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{formatPercent(k3Rate)}</span>
                           </td>
-                          <td className={`py-1.5 sm:py-2.5 px-0.5 text-center border border-slate-200 font-bold font-sans tabular-nums text-[8px] sm:text-[11.5px] md:text-xs bg-slate-50/50 ${k3Remaining < 0 ? 'text-emerald-600' : k3Remaining === 0 ? 'text-slate-500' : 'text-rose-600'}`}>
+                          <td className={`py-2 sm:py-2.5 md:py-3 px-0.5 text-center border-r border-slate-200 font-semibold font-tabular text-[8.5px] sm:text-[11px] md:text-[13px] lg:text-sm leading-tight ${k3Remaining < 0 ? 'text-emerald-700' : k3Remaining === 0 ? 'text-slate-500' : 'text-rose-600'}`}>
                             <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{k3Remaining}</span>
                           </td>
 
-                          {/* 4 Ngành Hàng */}
-                          <td className="py-1.5 sm:py-2.5 px-0.5 text-center border border-slate-200 font-bold font-sans tabular-nums text-[8.5px] sm:text-[11.5px] md:text-xs text-slate-800">
+                          {/* 4 Ngành hàng */}
+                          <td className="py-2 sm:py-2.5 md:py-3 px-0.5 text-center font-semibold font-tabular text-[8.5px] sm:text-[11px] md:text-[13px] lg:text-sm leading-tight text-slate-800">
                             <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{emp.k4Actual}/{emp.k4Target}</span>
                           </td>
-                          <td className={`py-1.5 sm:py-2.5 px-0.5 text-center border border-slate-200 font-bold font-sans tabular-nums text-[8px] sm:text-[11.5px] md:text-xs ${k4Rate >= 100 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                            <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{k4Rate.toFixed(0)}%</span>
+                          <td className={`py-2 sm:py-2.5 md:py-3 px-0.5 text-center font-semibold font-tabular text-[8.5px] sm:text-[11px] md:text-[13px] lg:text-sm leading-tight ${k4Rate >= 100 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                            <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{formatPercent(k4Rate)}</span>
                           </td>
-                          <td className={`py-1.5 sm:py-2.5 px-0.5 text-center border border-slate-200 font-bold font-sans tabular-nums text-[8px] sm:text-[11.5px] md:text-xs ${k4Remaining < 0 ? 'text-emerald-600' : k4Remaining === 0 ? 'text-slate-500' : 'text-rose-600'}`}>
+                          <td className={`py-2 sm:py-2.5 md:py-3 px-0.5 text-center border-r border-slate-200 font-semibold font-tabular text-[8.5px] sm:text-[11px] md:text-[13px] lg:text-sm leading-tight ${k4Remaining < 0 ? 'text-emerald-700' : k4Remaining === 0 ? 'text-slate-500' : 'text-rose-600'}`}>
                             <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{k4Remaining}</span>
                           </td>
 
                           {/* KH Đạt Chuẩn */}
-                          <td className="py-1.5 sm:py-2.5 px-0.5 text-center border border-slate-200 font-bold font-sans tabular-nums text-[8.5px] sm:text-[11.5px] md:text-xs text-slate-800 bg-slate-50/50">
+                          <td className="py-2 sm:py-2.5 md:py-3 px-0.5 text-center font-semibold font-tabular text-[8.5px] sm:text-[11px] md:text-[13px] lg:text-sm leading-tight text-slate-800">
                             <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{khActual}/{khTarget}</span>
                           </td>
-                          <td className={`py-1.5 sm:py-2.5 px-0.5 text-center border border-slate-200 font-bold font-sans tabular-nums text-[8px] sm:text-[11.5px] md:text-xs bg-slate-50/50 ${khRate >= 100 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                            <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{khRate.toFixed(0)}%</span>
+                          <td className={`py-2 sm:py-2.5 md:py-3 px-0.5 text-center font-semibold font-tabular text-[8.5px] sm:text-[11px] md:text-[13px] lg:text-sm leading-tight ${khRate >= 100 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                            <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{formatPercent(khRate)}</span>
                           </td>
-                          <td className={`py-1.5 sm:py-2.5 px-0.5 text-center border border-slate-200 font-bold font-sans tabular-nums text-[8px] sm:text-[11.5px] md:text-xs bg-slate-50/50 ${khRemaining < 0 ? 'text-emerald-600' : khRemaining === 0 ? 'text-slate-500' : 'text-rose-600'}`}>
+                          <td className={`py-2 sm:py-2.5 md:py-3 px-0.5 text-center font-semibold font-tabular text-[8.5px] sm:text-[11px] md:text-[13px] lg:text-sm leading-tight ${khRemaining < 0 ? 'text-emerald-700' : khRemaining === 0 ? 'text-slate-500' : 'text-rose-600'}`}>
                             <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{khRemaining}</span>
                           </td>
                         </tr>
@@ -3535,20 +3467,20 @@ export function EmployeeActivationTable({
                     })
                   ) : (
                     <tr>
-                      <td colSpan={10} className="py-8 text-center text-slate-500 text-xs md:text-sm bg-slate-50 border border-slate-200">
+                      <td colSpan={10} className="py-8 text-center text-slate-500 text-xs md:text-sm bg-slate-50">
                         Không tìm thấy dữ liệu nhân viên nào khớp với bộ lọc.
                       </td>
                     </tr>
                   )}
                 </tbody>
                 {filteredEmployees.length > 0 && (
-                  <tfoot className="bg-slate-100 border-t border-slate-200 sticky bottom-0 text-xs md:text-base">
-                    <tr className="font-extrabold text-slate-800 bg-slate-100">
-                      <td className="py-2 sm:py-2.5 px-1 sm:px-2 font-black text-emerald-700 text-[10px] sm:text-xs md:text-sm border border-slate-200 uppercase text-center bg-slate-100 overflow-hidden">
+                  <tfoot className="bg-slate-100 border-t-2 border-slate-300 sticky bottom-0 text-[9.5px] sm:text-xs md:text-sm lg:text-[15px] font-bold text-slate-900">
+                    <tr className="font-bold text-slate-900 bg-slate-100">
+                      <td className="py-2.5 md:py-3 px-1 sm:px-2 font-bold text-slate-900 text-[9.5px] sm:text-xs md:text-sm lg:text-[15px] border-r border-slate-200 text-center bg-slate-100 overflow-hidden">
                         Tổng
                       </td>
                       
-                      {/* 3 Ngành Hàng Total */}
+                      {/* 3 Ngành hàng Total */}
                       {(() => {
                         const totalK3Target = filteredEmployees.reduce((sum, e) => sum + (e.k3Target || 0), 0);
                         const totalK3Actual = filteredEmployees.reduce((sum, e) => sum + (e.k3Actual || 0), 0);
@@ -3556,20 +3488,20 @@ export function EmployeeActivationTable({
                         const remainingK3 = filteredEmployees.reduce((sum, e) => sum + ((e.k3Target || 0) - (e.k3Actual || 0)), 0);
                         return (
                           <>
-                            <td className="py-2 sm:py-2.5 px-0.5 text-center border border-slate-200 font-black font-sans tabular-nums text-[8.5px] sm:text-[11.5px] md:text-xs text-slate-800 bg-slate-100/50">
+                            <td className="py-2.5 md:py-3 px-0.5 text-center font-bold font-tabular text-[9.5px] sm:text-xs md:text-sm lg:text-[15px] leading-tight text-slate-900">
                               <span className="tracking-tighter sm:tracking-tight md:tracking-normal whitespace-nowrap inline-block">{totalK3Actual}/{totalK3Target}</span>
                             </td>
-                            <td className={`py-2 sm:py-2.5 px-0.5 text-center border border-slate-200 font-black font-sans tabular-nums text-[8px] sm:text-[11.5px] md:text-xs bg-slate-100/50 ${totalK3Rate >= 100 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                              <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{totalK3Rate.toFixed(0)}%</span>
+                            <td className={`py-2.5 md:py-3 px-0.5 text-center font-bold font-tabular text-[9.5px] sm:text-xs md:text-sm lg:text-[15px] leading-tight ${totalK3Rate >= 100 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                              <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{formatPercent(totalK3Rate)}</span>
                             </td>
-                            <td className={`py-2 sm:py-2.5 px-0.5 text-center border border-slate-200 font-black font-sans tabular-nums text-[8px] sm:text-[11.5px] md:text-xs bg-slate-100/50 ${remainingK3 < 0 ? 'text-emerald-600' : remainingK3 === 0 ? 'text-slate-600' : 'text-rose-600'}`}>
+                            <td className={`py-2.5 md:py-3 px-0.5 text-center border-r border-slate-200 font-bold font-tabular text-[9.5px] sm:text-xs md:text-sm lg:text-[15px] leading-tight ${remainingK3 < 0 ? 'text-emerald-700' : remainingK3 === 0 ? 'text-slate-600' : 'text-rose-600'}`}>
                               <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{remainingK3}</span>
                             </td>
                           </>
                         );
                       })()}
 
-                      {/* 4 Ngành Hàng Total */}
+                      {/* 4 Ngành hàng Total */}
                       {(() => {
                         const totalK4Target = filteredEmployees.reduce((sum, e) => sum + (e.k4Target || 0), 0);
                         const totalK4Actual = filteredEmployees.reduce((sum, e) => sum + (e.k4Actual || 0), 0);
@@ -3577,13 +3509,13 @@ export function EmployeeActivationTable({
                         const remainingK4 = filteredEmployees.reduce((sum, e) => sum + ((e.k4Target || 0) - (e.k4Actual || 0)), 0);
                         return (
                           <>
-                            <td className="py-2 sm:py-2.5 px-0.5 text-center border border-slate-200 font-black font-sans tabular-nums text-[8.5px] sm:text-[11.5px] md:text-xs text-slate-800">
+                            <td className="py-2.5 md:py-3 px-0.5 text-center font-bold font-tabular text-[9.5px] sm:text-xs md:text-sm lg:text-[15px] leading-tight text-slate-900">
                               <span className="tracking-tighter sm:tracking-tight md:tracking-normal whitespace-nowrap inline-block">{totalK4Actual}/{totalK4Target}</span>
                             </td>
-                            <td className={`py-2 sm:py-2.5 px-0.5 text-center border border-slate-200 font-black font-sans tabular-nums text-[8px] sm:text-[11.5px] md:text-xs ${totalK4Rate >= 100 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                              <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{totalK4Rate.toFixed(0)}%</span>
+                            <td className={`py-2.5 md:py-3 px-0.5 text-center font-bold font-tabular text-[9.5px] sm:text-xs md:text-sm lg:text-[15px] leading-tight ${totalK4Rate >= 100 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                              <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{formatPercent(totalK4Rate)}</span>
                             </td>
-                            <td className={`py-2 sm:py-2.5 px-0.5 text-center border border-slate-200 font-black font-sans tabular-nums text-[8px] sm:text-[11.5px] md:text-xs ${remainingK4 < 0 ? 'text-emerald-600' : remainingK4 === 0 ? 'text-slate-600' : 'text-rose-600'}`}>
+                            <td className={`py-2.5 md:py-3 px-0.5 text-center border-r border-slate-200 font-bold font-tabular text-[9.5px] sm:text-xs md:text-sm lg:text-[15px] leading-tight ${remainingK4 < 0 ? 'text-emerald-700' : remainingK4 === 0 ? 'text-slate-600' : 'text-rose-600'}`}>
                               <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{remainingK4}</span>
                             </td>
                           </>
@@ -3598,13 +3530,13 @@ export function EmployeeActivationTable({
                         const remainingKH = filteredEmployees.reduce((sum, e) => sum + ((e.khTarget || 0) - (e.khActual || 0)), 0);
                         return (
                           <>
-                            <td className="py-2 sm:py-2.5 px-0.5 text-center border border-slate-200 font-black font-sans tabular-nums text-[8.5px] sm:text-[11.5px] md:text-xs text-slate-800 bg-slate-100/50">
+                            <td className="py-2.5 md:py-3 px-0.5 text-center font-bold font-tabular text-[9.5px] sm:text-xs md:text-sm lg:text-[15px] leading-tight text-slate-900">
                               <span className="tracking-tighter sm:tracking-tight md:tracking-normal whitespace-nowrap inline-block">{totalKHActual}/{totalKHTarget}</span>
                             </td>
-                            <td className={`py-2 sm:py-2.5 px-0.5 text-center border border-slate-200 font-black font-sans tabular-nums text-[8px] sm:text-[11.5px] md:text-xs bg-slate-100/50 ${totalKHRate >= 100 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                              <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{totalKHRate.toFixed(0)}%</span>
+                            <td className={`py-2.5 md:py-3 px-0.5 text-center font-bold font-tabular text-[9.5px] sm:text-xs md:text-sm lg:text-[15px] leading-tight ${totalKHRate >= 100 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                              <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{formatPercent(totalKHRate)}</span>
                             </td>
-                            <td className={`py-2 sm:py-2.5 px-0.5 text-center border border-slate-200 font-black font-sans tabular-nums text-[8px] sm:text-[11.5px] md:text-xs bg-slate-100/50 ${remainingKH < 0 ? 'text-emerald-600' : remainingKH === 0 ? 'text-slate-600' : 'text-rose-600'}`}>
+                            <td className={`py-2.5 md:py-3 px-0.5 text-center font-bold font-tabular text-[9.5px] sm:text-xs md:text-sm lg:text-[15px] leading-tight ${remainingKH < 0 ? 'text-emerald-700' : remainingKH === 0 ? 'text-slate-600' : 'text-rose-600'}`}>
                               <span className="tracking-tighter sm:tracking-normal whitespace-nowrap">{remainingKH}</span>
                             </td>
                           </>

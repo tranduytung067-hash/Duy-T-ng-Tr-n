@@ -150,6 +150,55 @@
         "endDate"
       ]
     },
+    "ThemeSettings": {
+      "title": "ThemeSettings",
+      "description": "Global appearance settings (app/login icon, login background, header/theme colors) synchronized by supervisors for all accounts.",
+      "type": "object",
+      "properties": {
+        "appLogoIcon": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "appLogoCustomUrl": {
+          "type": "string",
+          "maxLength": 400000
+        },
+        "loginBgUrl": {
+          "type": "string",
+          "maxLength": 800000
+        },
+        "isNationalDayTheme": {
+          "type": "boolean"
+        },
+        "nationalDayOpacity": {
+          "type": "number"
+        },
+        "nationalDayCustomBgUrl": {
+          "type": "string",
+          "maxLength": 800000
+        },
+        "headerBgColor": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "headerTextColor": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "headerStylePreset": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
     "MarketEvaluation": {
       "title": "MarketEvaluation",
       "description": "Market service evaluation ticket for field sales personnel.",

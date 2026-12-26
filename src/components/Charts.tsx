@@ -3,7 +3,9 @@ import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Toolti
 import { Star, List, BarChart3, User } from 'lucide-react';
 import { EmployeeTargetRow } from '../types';
 import { sortAndFormatEmployeeNames } from '../utils/sheetParser';
-import { EmployeeSelect } from './EmployeeSelect';
+import { useAppTheme } from '../theme/themeConfig';
+import { TetCardAccent } from './TetThemeAssets';
+
 
 interface ChartsProps {
   employees: EmployeeTargetRow[];
@@ -40,6 +42,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 };
 
 export default function Charts({ employees, isEmployeeView }: ChartsProps) {
+  const { isTetTheme } = useAppTheme();
   // Convert employee records into clean chart items
   const comparisonData = employees.map((emp) => ({
     name: emp.name.length > 14 ? emp.name.split(' ').pop() || emp.name : emp.name,
@@ -48,23 +51,27 @@ export default function Charts({ employees, isEmployeeView }: ChartsProps) {
   }));
 
   return (
-    <div id="sales-comparison-card" className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs mb-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+    <div
+      id="sales-comparison-card"
+      className={`relative overflow-hidden bg-white rounded-2xl border p-5 mb-6 ${
+        isTetTheme
+          ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]'
+          : 'border-slate-200 shadow-xs'
+      }`}
+    >
+      <TetCardAccent />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 relative z-10">
         <div>
           <h3 className="text-base font-bold text-slate-900 uppercase tracking-wider">So sánh Chỉ tiêu (Target) vs Thực tế (Actual)</h3>
-          <p className="text-xs text-slate-600">
-            {isEmployeeView
-              ? 'Biểu đồ chỉ tiêu chi tiết theo cấu trúc phân bổ của nhân viên'
-              : 'Biểu đồ doanh số toàn bộ nhân sự công ty'}
-          </p>
+          
         </div>
         <div className="flex items-center gap-4 text-xs font-bold text-slate-500 font-sans">
           <div className="flex items-center gap-1.5">
-            <div className="w-2.5 h-2.5 bg-indigo-600 rounded-sm"></div>
+            <div className={`w-2.5 h-2.5 rounded-sm ${isTetTheme ? 'bg-[#D9B66F]' : 'bg-indigo-600'}`}></div>
             <span>Target</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <div className="w-2.5 h-2.5 bg-emerald-500 rounded-sm"></div>
+            <div className={`w-2.5 h-2.5 rounded-sm ${isTetTheme ? 'bg-[#078D68]' : 'bg-emerald-500'}`}></div>
             <span>Actual</span>
           </div>
         </div>
@@ -77,7 +84,7 @@ export default function Charts({ employees, isEmployeeView }: ChartsProps) {
             data={comparisonData}
             margin={{ top: 10, right: 10, left: 10, bottom: 5 }}
           >
-            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={isTetTheme ? '#F0E3DB' : '#e2e8f0'} />
             <XAxis
               dataKey="name"
               axisLine={false}
@@ -94,9 +101,9 @@ export default function Charts({ employees, isEmployeeView }: ChartsProps) {
                 return val;
               }}
             />
-            <Tooltip content={<CustomTooltip />} cursor={{ fill: 'rgba(241, 245, 249, 0.6)' }} />
-            <Bar dataKey="target" fill="#4f46e5" radius={[4, 4, 0, 0]} barSize={24} />
-            <Bar dataKey="actual" fill="#10b981" radius={[4, 4, 0, 0]} barSize={24} />
+            <Tooltip content={<CustomTooltip />} cursor={{ fill: isTetTheme ? 'rgba(255, 243, 236, 0.7)' : 'rgba(241, 245, 249, 0.6)' }} />
+            <Bar dataKey="target" fill={isTetTheme ? '#D9B66F' : '#4f46e5'} radius={[4, 4, 0, 0]} barSize={24} />
+            <Bar dataKey="actual" fill={isTetTheme ? '#078D68' : '#10b981'} radius={[4, 4, 0, 0]} barSize={24} />
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -108,13 +115,14 @@ export function ActivationRates({
   employees, 
   isEmployeeView, 
   selectedEmployeeName, 
-  onSelectEmployee,
+  
   profileName, 
   profileRole,
   viewingEmpName,
   setViewingEmpName,
   activationListData = []
 }: ChartsProps) {
+  const { isTetTheme } = useAppTheme();
   const cleanName = (str: any) => {
     if (!str) return '';
     return String(str)
@@ -162,7 +170,7 @@ export function ActivationRates({
     return isEmployeeMatch(emp.name, effectiveChartEmp || 'Tất cả');
   });
 
-  const availableEmpNames = sortAndFormatEmployeeNames(employees.map(e => e.name));
+  
 
   const activationSummary = filteredEmployeesForChart.reduce(
     (acc, next) => {
@@ -222,7 +230,7 @@ export function ActivationRates({
 
   const dataKHM = [
     { name: 'Thực hiện', value: activationSummary.khmActualTotal },
-    { name: 'Cần thực hiện', value: Math.max(0, activationSummary.khmTargetTotal - activationSummary.khmActualTotal) },
+    { name: 'Còn Thiếu', value: Math.max(0, activationSummary.khmTargetTotal - activationSummary.khmActualTotal) },
   ];
 
   const dataKH = [
@@ -331,27 +339,30 @@ export function ActivationRates({
   const tongCount = truyenThongCount + horecaCount + coSoSanXuatCount + khacCount;
 
   return (
-    <div id="activation-rates-card" className="w-full bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 md:p-6 shadow-xs mb-6">
+    <div
+      id="activation-rates-card"
+      className={`relative overflow-hidden w-full bg-white rounded-2xl border p-4 sm:p-5 md:p-6 mb-6 ${
+        isTetTheme
+          ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]'
+          : 'border-slate-200/90 shadow-xs'
+      }`}
+    >
+      <TetCardAccent />
       {/* Top Header Section: Title & Action Button on 1 Single Row on Mobile, EmployeeSelect on Desktop */}
-      <div className="border-b border-slate-100 pb-3 mb-4 flex flex-row items-center justify-between gap-2">
+      <div className={`border-b pb-3 mb-4 flex flex-row items-center justify-between gap-2 relative z-10 ${
+        isTetTheme ? 'border-[#F0E3DB]' : 'border-slate-100'
+      }`}>
         <div className="flex items-center gap-2 min-w-0">
-          <BarChart3 className="w-4 h-4 sm:w-5 sm:h-5 md:w-6 md:h-6 text-emerald-600 shrink-0" />
-          <h3 className="text-sm sm:text-base md:text-xl font-extrabold uppercase tracking-wider text-emerald-900 truncate">
-            TỔNG QUAN
+          <BarChart3 className={`w-4 h-4 sm:w-5 sm:h-5 md:w-6 md:h-6 shrink-0 ${isTetTheme ? 'text-[#078D68]' : 'text-emerald-600'}`} />
+          <h3 className={`text-sm sm:text-base md:text-xl font-extrabold uppercase tracking-wider truncate ${
+            isTetTheme ? 'text-[#202938]' : 'text-emerald-900'
+          }`}>
+            Tổng Quan
           </h3>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {!isEmployeeView && onSelectEmployee && (
-            <div className="hidden md:block">
-              <EmployeeSelect
-                selectedEmployeeName={selectedEmployeeName || 'Tất cả'}
-                onSelectEmployee={onSelectEmployee}
-                availableEmployees={availableEmpNames}
-                isEmployeeView={isEmployeeView}
-              />
-            </div>
-          )}
+          
 
           {!isEmployeeView && isEmployeeRole && (
             <button
@@ -367,6 +378,8 @@ export function ActivationRates({
               className={`min-h-[38px] sm:min-h-0 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs md:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 whitespace-nowrap ${
                 viewingEmpName
                   ? 'border-2 border-emerald-500 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : isTetTheme
+                  ? 'border border-[#D9B66F]/60 bg-[#FFF3EC] text-[#078D68] hover:bg-[#FCE6DA]'
                   : 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
               }`}
             >
@@ -379,16 +392,20 @@ export function ActivationRates({
       </div>
 
       {/* Thống kê phân loại khách hàng (2x2 + Tổng span 2 trên Mobile, 5 cột trên Tablet/Desktop) */}
-      <div className="w-full bg-slate-50/70 border border-slate-200/80 rounded-2xl p-3 sm:p-4 md:p-5 mb-4 sm:mb-5">
+      <div className={`w-full border rounded-2xl p-3 sm:p-4 md:p-5 mb-4 sm:mb-5 ${
+        isTetTheme ? 'bg-[#FFF3EC]/70 border-[#D9B66F]/45' : 'bg-slate-50/70 border-slate-200/80'
+      }`}>
         <div className="flex items-center gap-2 mb-2.5 sm:mb-3">
-          <span className="w-1.5 h-4 bg-emerald-600 rounded-sm inline-block"></span>
+          <span className={`w-1.5 h-4 rounded-sm inline-block ${isTetTheme ? 'bg-[#078D68]' : 'bg-emerald-600'}`}></span>
           <h4 className="text-xs sm:text-sm md:text-base font-extrabold uppercase text-slate-800 tracking-wider">
             Thống kê phân loại khách hàng
           </h4>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-3 md:gap-4 w-full">
           {/* Nút 1: PDS (Truyền Thống) */}
-          <div className="bg-white p-3 sm:p-4 rounded-xl border border-slate-200/80 text-center flex flex-col justify-between min-w-0">
+          <div className={`bg-white p-3 sm:p-4 rounded-xl border text-center flex flex-col justify-between min-w-0 ${
+            isTetTheme ? 'border-[#D9B66F]/45' : 'border-slate-200/80'
+          }`}>
             <span className="text-xs sm:text-xs md:text-sm text-slate-600 font-bold block tracking-tight mb-1 sm:mb-2 truncate" title="PDS (Truyền Thống)">
               PDS
             </span>
@@ -397,7 +414,9 @@ export function ActivationRates({
             </span>
           </div>
           {/* Nút 2: HRC (Horeca) */}
-          <div className="bg-white p-3 sm:p-4 rounded-xl border border-slate-200/80 text-center flex flex-col justify-between min-w-0">
+          <div className={`bg-white p-3 sm:p-4 rounded-xl border text-center flex flex-col justify-between min-w-0 ${
+            isTetTheme ? 'border-[#D9B66F]/45' : 'border-slate-200/80'
+          }`}>
             <span className="text-xs sm:text-xs md:text-sm text-slate-600 font-bold block tracking-tight mb-1 sm:mb-2 truncate" title="HRC (Horeca)">
               HRC
             </span>
@@ -406,27 +425,33 @@ export function ActivationRates({
             </span>
           </div>
           {/* Nút 3: CSSX */}
-          <div className="bg-white p-3 sm:p-4 rounded-xl border border-slate-200/80 text-center flex flex-col justify-between min-w-0">
-            <span className="text-xs sm:text-xs md:text-sm text-slate-600 font-bold block tracking-tight mb-1 sm:mb-2 truncate" title="CSSX (Cơ Sở Sản Xuất)">
-              CSSX
+          <div className={`bg-white p-3 sm:p-4 rounded-xl border text-center flex flex-col justify-between min-w-0 ${
+            isTetTheme ? 'border-[#D9B66F]/45' : 'border-slate-200/80'
+          }`}>
+            <span className="text-xs sm:text-xs md:text-sm text-slate-600 font-bold block tracking-tight mb-1 sm:mb-2 truncate" title="CƠ SỞ SX">
+              CƠ SỞ SX
             </span>
             <span className="text-xl sm:text-2xl md:text-3xl font-black text-slate-900 font-mono tabular-nums leading-none">
               {coSoSanXuatCount}
             </span>
           </div>
           {/* Nút 4: Khác */}
-          <div className="bg-white p-3 sm:p-4 rounded-xl border border-slate-200/80 text-center flex flex-col justify-between min-w-0">
-            <span className="text-xs sm:text-xs md:text-sm text-slate-600 font-bold block tracking-tight mb-1 sm:mb-2 truncate" title="Khác">
-              Khác
+          <div className={`bg-white p-3 sm:p-4 rounded-xl border text-center flex flex-col justify-between min-w-0 ${
+            isTetTheme ? 'border-[#D9B66F]/45' : 'border-slate-200/80'
+          }`}>
+            <span className="text-xs sm:text-xs md:text-sm text-slate-600 font-bold block tracking-tight mb-1 sm:mb-2 truncate" title="KHÁC">
+              KHÁC
             </span>
             <span className="text-xl sm:text-2xl md:text-3xl font-black text-slate-900 font-mono tabular-nums leading-none">
               {khacCount}
             </span>
           </div>
           {/* Nút 5: Tổng */}
-          <div className="col-span-2 sm:col-span-1 bg-emerald-600 text-white p-3 sm:p-4 rounded-xl border border-emerald-600 text-center flex flex-row sm:flex-col items-center sm:items-stretch justify-between min-w-0 px-4 sm:px-4">
-            <span className="text-xs sm:text-xs md:text-sm text-emerald-100 font-bold block tracking-tight sm:mb-2 truncate" title="Tổng">
-              Tổng cộng
+          <div className={`col-span-2 sm:col-span-1 text-white p-3 sm:p-4 rounded-xl border text-center flex flex-row sm:flex-col items-center sm:items-stretch justify-between min-w-0 px-4 sm:px-4 ${
+            isTetTheme ? 'bg-[#078D68] border-[#D9B66F]/80' : 'bg-emerald-600 border-emerald-600'
+          }`}>
+            <span className="text-xs sm:text-xs md:text-sm text-emerald-100 font-bold block tracking-tight sm:mb-2 truncate" title="TỔNG">
+              TỔNG
             </span>
             <span className="text-2xl sm:text-2xl md:text-3xl font-black font-mono tabular-nums leading-none text-white">
               {tongCount}
@@ -442,9 +467,11 @@ export function ActivationRates({
           return (
             <div
               key={m.id}
-              className="bg-white border border-slate-200/90 rounded-2xl p-3 flex flex-col justify-between gap-2"
+              className={`bg-white border rounded-2xl p-3 flex flex-col justify-between gap-2 ${
+                isTetTheme ? 'border-[#D9B66F]/50' : 'border-slate-200/90'
+              }`}
             >
-              <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center justify-center gap-1">
                 <span className="text-[11px] font-extrabold uppercase tracking-tight text-slate-700 truncate">
                   {m.title}
                 </span>
@@ -453,25 +480,32 @@ export function ActivationRates({
                     m.pct >= 100 ? 'text-emerald-700' : 'text-amber-700'
                   }`}
                 >
+                  {null}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-center gap-1 text-center text-lg font-black font-mono tabular-nums text-slate-900 leading-tight">
+                {m.actual} <span className="text-slate-400 font-normal text-xs">/</span> {m.target}
+              </div>
+
+              <div className={`relative w-full h-5 rounded-full overflow-hidden ${isTetTheme ? 'bg-[#FFF3EC]' : 'bg-slate-100'}`}>
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    m.pct >= 100 ? (isTetTheme ? 'bg-[#078D68]' : 'bg-emerald-600') : 'bg-amber-500'
+                  }`}
+                  style={{ width: `${Math.min(100, Math.max(0, m.pct))}%` }}
+                />
+                <span className={`absolute inset-0 flex items-center justify-center text-sm font-bold leading-none ${
+                  m.pct >= 100 ? 'text-white' : 'text-slate-900'
+                }`}>
                   {m.pct.toFixed(0)}%
                 </span>
               </div>
 
-              <div className="text-lg font-black font-mono tabular-nums text-slate-900 leading-tight">
-                {m.actual} <span className="text-slate-400 font-normal text-xs">/</span> {m.target}
-              </div>
-
-              <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-500 ${
-                    m.pct >= 100 ? 'bg-emerald-600' : 'bg-amber-500'
-                  }`}
-                  style={{ width: `${Math.min(100, Math.max(0, m.pct))}%` }}
-                />
-              </div>
-
-              <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px]">
-                <span className="text-slate-500 font-semibold">Cần làm</span>
+              <div className={`flex items-center justify-between pt-1 border-t text-[11px] ${
+                isTetTheme ? 'border-[#F0E3DB]' : 'border-slate-100'
+              }`}>
+                <span className="text-slate-500 font-semibold">Còn Thiếu</span>
                 <span
                   className={`font-black font-mono tabular-nums ${
                     remaining === 0 ? 'text-emerald-700' : 'text-rose-600'
@@ -486,71 +520,85 @@ export function ActivationRates({
       </div>
 
       {/* DESKTOP & TABLET TABLE: Bảo toàn cấu trúc 1 hàng tiêu chí, 1 hàng tiến độ, 1 hàng cần làm */}
-      <div className="hidden sm:block w-full bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="overflow-x-auto w-full">
-          <table className="w-full text-center border-collapse table-fixed">
+      <div className={`hidden sm:block w-full bg-white border rounded-xl overflow-hidden ${
+        isTetTheme ? 'border-[#D9B66F]/50' : 'border-slate-200'
+      }`}>
+        <div className="overflow-x-auto overflow-y-hidden w-full">
+          <table className="app-data-table w-full text-center border-collapse table-fixed">
             <thead>
-              <tr className="bg-slate-50 border-b border-slate-200">
+              <tr className={`border-b ${
+                isTetTheme ? 'bg-[#FFF3EC]/80 border-[#F0E3DB]' : 'bg-slate-50 border-slate-200'
+              }`}>
                 {metrics.map((m) => (
                   <th
                     key={m.id}
-                    className="py-3.5 sm:py-4 px-2 sm:px-4 text-xs sm:text-sm md:text-base lg:text-lg font-black uppercase tracking-wider text-slate-800 border-r last:border-r-0 border-slate-200"
+                    className={`py-3 px-3 text-sm sm:text-base md:text-lg font-bold text-slate-700 border-r last:border-r-0 ${
+                      isTetTheme ? 'border-[#F0E3DB]' : 'border-slate-200'
+                    }`}
                   >
                     {m.title}
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className={`divide-y ${isTetTheme ? 'divide-[#F0E3DB]' : 'divide-slate-100'}`}>
               <tr className="bg-white hover:bg-slate-50/50 transition-colors">
                 {metrics.map((m) => (
                   <td
                     key={m.id}
-                    className="py-4 sm:py-5 px-2 sm:px-4 border-r last:border-r-0 border-slate-200/60"
+                    className={`py-4 sm:py-5 px-2 sm:px-4 border-r last:border-r-0 ${
+                      isTetTheme ? 'border-[#F0E3DB]' : 'border-slate-200/60'
+                    }`}
                   >
-                    <div className="text-base sm:text-2xl md:text-3xl font-black font-mono tabular-nums text-slate-900 leading-tight">
-                      {m.actual} <span className="text-slate-400 font-normal text-xs sm:text-base md:text-lg">/</span> {m.target}
+                    <div className="mb-3 flex items-end justify-center gap-3">
+                      <div className="min-w-0 text-center">
+                        <div className="mb-1 text-[10px] sm:text-xs font-semibold uppercase tracking-wide text-slate-500">Thực hiện</div>
+                        <div className="text-sm sm:text-base md:text-lg font-bold font-mono tabular-nums text-slate-900 leading-tight">{m.actual.toLocaleString('vi-VN')}</div>
+                      </div>
+                      <span className="pb-1 text-slate-300 text-base font-semibold">/</span>
+                      <div className="min-w-0 text-center">
+                        <div className="mb-1 text-[10px] sm:text-xs font-semibold uppercase tracking-wide text-slate-500">Chỉ tiêu</div>
+                        <div className="text-sm sm:text-base md:text-lg font-bold font-mono tabular-nums text-slate-700 leading-tight">{m.target.toLocaleString('vi-VN')}</div>
+                      </div>
                     </div>
-                    <div className="mt-1.5 flex items-center justify-center gap-2">
+                    <div
+                      role="img"
+                      aria-label={'Tiến độ ' + m.title + ': ' + m.pct.toFixed(0) + '%'}
+                      className={`relative mx-auto mt-2 h-7 w-full max-w-[180px] overflow-hidden rounded-full md:max-w-[240px] ${
+                        isTetTheme ? 'bg-[#FFF3EC]' : 'bg-slate-100'
+                      }`}
+                    >
+                      <div
+                        className={m.pct >= 100 ? `h-full rounded-full transition-all duration-500 ${isTetTheme ? 'bg-[#078D68]' : 'bg-emerald-700'}` : 'h-full rounded-full bg-amber-400 transition-all duration-500'}
+                        style={{ width: Math.min(100, Math.max(0, m.pct)) + '%' }}
+                      />
                       <span
-                        className={`text-xs md:text-sm font-extrabold font-mono tabular-nums ${
-                          m.pct >= 100
-                            ? 'text-emerald-700'
-                            : 'text-amber-700'
-                        }`}
+                        className={'absolute inset-0 flex items-center justify-center text-xs md:text-sm font-extrabold font-mono tabular-nums ' + (m.pct >= 100 ? 'text-white' : 'text-slate-900')}
                       >
                         {m.pct.toFixed(0)}%
                       </span>
-                    </div>
-                    <div className="w-full max-w-[180px] md:max-w-[240px] mx-auto bg-slate-100 h-2 rounded-full overflow-hidden mt-2">
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ${
-                          m.pct >= 100 ? 'bg-emerald-600' : 'bg-amber-500'
-                        }`}
-                        style={{ width: `${Math.min(100, Math.max(0, m.pct))}%` }}
-                      />
                     </div>
                   </td>
                 ))}
               </tr>
 
-              <tr className="bg-rose-50/25 hover:bg-rose-50/40 transition-colors">
+              <tr className="bg-white hover:bg-slate-50/50 transition-colors">
                 {metrics.map((m) => {
-                  const remaining = Math.max(0, m.target - m.actual);
+                  const remaining = m.target - m.actual;
                   return (
                     <td
                       key={m.id}
-                      className="py-3.5 sm:py-4 px-2 sm:px-4 border-r last:border-r-0 border-slate-200/60"
+                      className={`py-3.5 sm:py-4 px-2 sm:px-4 border-r last:border-r-0 ${
+                        isTetTheme ? 'border-[#F0E3DB]' : 'border-slate-200/60'
+                      }`}
                     >
-                      <div className="text-[11px] sm:text-xs md:text-sm text-rose-600 font-bold uppercase tracking-wider mb-1">
-                        Cần thực hiện
-                      </div>
-                      <div
-                        className={`text-base sm:text-2xl md:text-3xl font-black font-mono tabular-nums leading-tight ${
-                          remaining === 0 ? 'text-emerald-600' : 'text-rose-600'
-                        }`}
-                      >
-                        {remaining}{m.unit}
+                      <div className="flex items-center justify-center gap-2">
+                        <span className="text-sm sm:text-base font-semibold text-slate-600">Còn Thiếu</span>
+                        <span
+                          className={'text-base sm:text-lg font-bold font-mono tabular-nums leading-tight ' + (remaining > 0 ? 'text-rose-700' : 'text-emerald-700')}
+                        >
+                          {remaining.toLocaleString('vi-VN')}{m.unit}
+                        </span>
                       </div>
                     </td>
                   );

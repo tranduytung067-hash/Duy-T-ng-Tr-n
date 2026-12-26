@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { EmployeeTargetRow } from '../types';
 import { notify } from '../utils/notify';
+import { useAppTheme } from '../theme/themeConfig';
+import { TetCardAccent } from './TetThemeAssets';
 
 export interface EvaluationItem {
   id: string;
@@ -44,6 +46,7 @@ interface ServiceEvaluationProps {
 }
 
 export default function ServiceEvaluation({ employees, currentUser }: ServiceEvaluationProps) {
+  const { isTetTheme } = useAppTheme();
   // Determine evaluator name by currentUser role:
   // Giám sát (Admin) = Trần Duy Tùng, OM = Hoàng Văn Lâm
   const defaultEvaluator = currentUser.role === 'Admin' ? 'Trần Duy Tùng' : 'Hoàng Văn Lâm';
@@ -250,18 +253,21 @@ export default function ServiceEvaluation({ employees, currentUser }: ServiceEva
   return (
     <div id="service-evaluation-root" className="space-y-6">
       {/* Module Title Banner */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 flex items-center justify-center text-emerald-600 border border-emerald-200">
+      <div className={`relative overflow-hidden bg-white rounded-2xl border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+        isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]' : 'border-slate-200 shadow-xs'
+      }`}>
+        <TetCardAccent />
+        <div className="flex items-center gap-3 relative z-10">
+          <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${
+            isTetTheme ? 'bg-[#FFF3EC] text-[#078D68] border-[#D9B66F]/60' : 'bg-emerald-50 text-emerald-600 border-emerald-200'
+          }`}>
             <ClipboardCheck className="w-5 h-5" />
           </div>
           <div>
-            <h4 className="text-sm font-black text-emerald-800 uppercase tracking-wider">
-              ĐÁNH GIÁ DỊCH VỤ BÁN HÀNG
+            <h4 className={`text-sm font-black uppercase tracking-wider ${isTetTheme ? 'text-[#202938]' : 'text-emerald-800'}`}>
+              Đánh Giá Dịch Vụ Bán Hàng
             </h4>
-            <p className="text-[11px] text-slate-600 mt-0.5">
-              Phân hệ ghi nhận, giám sát và đánh giá chất lượng phục vụ thị trường của từng Nhân viên.
-            </p>
+            
           </div>
         </div>
 
@@ -483,7 +489,9 @@ export default function ServiceEvaluation({ employees, currentUser }: ServiceEva
 
         {/* Filter bar and evaluations history table lists */}
         <div className="lg:col-span-4 space-y-4">
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4">
+          <div className={`bg-white border rounded-2xl p-4 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4 ${
+            isTetTheme ? 'border-[#D9B66F]/50' : 'border-slate-200'
+          }`}>
             {/* Search textbox input */}
             <div className="w-full md:max-w-md relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -535,21 +543,25 @@ export default function ServiceEvaluation({ employees, currentUser }: ServiceEva
           </div>
 
           {/* Table display */}
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto hidden md:block shadow-xs">
-            <table className="w-full text-left border-collapse">
+          <div className={`bg-white border rounded-2xl overflow-x-auto hidden md:block shadow-xs ${
+            isTetTheme ? 'border-[#D9B66F]/55' : 'border-slate-200'
+          }`}>
+            <table className="app-data-table w-full text-left border-collapse">
               <thead>
-                <tr className="bg-slate-50 text-[10px] text-slate-700 font-extrabold uppercase tracking-wider border-b border-slate-200 font-sans">
-                  <th className="py-3.5 px-4 border border-slate-200 text-center">Ngày</th>
-                  <th className="py-3.5 px-4 border border-slate-200 text-center">Người Đánh Giá</th>
-                  <th className="py-3.5 px-4 border border-slate-200 text-center">Nhân Viên</th>
-                  <th className="py-3.5 px-4 border border-slate-200 text-center">Vấn Đề Ghi Nhận (Vi Phạm)</th>
-                  <th className="text-center py-3.5 px-4 border border-slate-200">Viếng Thăm</th>
-                  <th className="text-center py-3.5 px-4 border border-slate-200">Tỉ Lệ %</th>
-                  <th className="text-center py-3.5 px-4 border border-slate-200">Trạng Thái</th>
-                  <th className="py-3.5 px-4 border border-slate-200 text-center">Thao tác</th>
+                <tr className={`text-xs md:text-[13px] lg:text-sm text-slate-700 font-bold border-b font-sans ${
+                  isTetTheme ? 'bg-[#FFF3EC]/85 border-[#F0E3DB]' : 'bg-slate-50 border-slate-200'
+                }`}>
+                  <th className="py-3 px-3.5 border border-slate-200 text-center">Ngày</th>
+                  <th className="py-3 px-3.5 border border-slate-200 text-center">Người Đánh Giá</th>
+                  <th className="py-3 px-3.5 border border-slate-200 text-center">Nhân Viên</th>
+                  <th className="py-3 px-3.5 border border-slate-200 text-center">Vấn Đề Ghi Nhận (Vi Phạm)</th>
+                  <th className="text-center py-3 px-3.5 border border-slate-200">Viếng Thăm</th>
+                  <th className="text-center py-3 px-3.5 border border-slate-200">Tỉ Lệ %</th>
+                  <th className="text-center py-3 px-3.5 border border-slate-200">Trạng Thái</th>
+                  <th className="py-3 px-3.5 border border-slate-200 text-center">Thao tác</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 text-slate-800 bg-white text-xs">
+              <tbody className="divide-y divide-slate-200 text-slate-800 bg-white text-[11px] md:text-xs">
                 {filtered.length > 0 ? (
                   filtered.map((item) => (
                     <tr key={item.id} className="hover:bg-slate-50/70 transition-colors bg-white">

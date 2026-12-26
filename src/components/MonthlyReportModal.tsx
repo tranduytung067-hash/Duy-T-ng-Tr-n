@@ -10,10 +10,17 @@ import {
   Calendar
 } from 'lucide-react';
 import MonthlyReportCard from './MonthlyReportCard';
-import { db, collection, onSnapshot } from '../firebase';
-import { cleanEmployeeName, sortAndFormatEmployeeNames, ALLOWED_EMPLOYEES_UP_TO_TUAN } from '../utils/sheetParser';
-import { formatDateToVN } from '../utils/cycleHelper';
-import { mockCttbEmployeeDetails, matchProgramName } from './CttbProgress';
+import { subscribeLeaveRequests, subscribeAttendanceHistory } from '../utils/firestoreStores';
+import { cleanEmployeeName, sortAndFormatEmployeeNames, ALLOWED_EMPLOYEES_UP_TO_TUAN, matchCttbProgram } from '../utils/sheetParser';
+import {
+  buildCycleAttendanceMapFromSheetRow,
+  formatDateToVN,
+  getAttendanceCycleOptions,
+  isValidIsoDateRange,
+  resolveAttendanceCycleDates,
+  resolveAttendanceMapValueForDate,
+} from '../utils/cycleHelper';
+import { mockCttbEmployeeDetails, matchProgramName, DEFAULT_MEIZAN_RECORDS } from './CttbProgress';
 import { ZaloIcon } from './ZaloShareImageModal';
 import { useDialogFocus } from '../utils/useDialogFocus';
 
@@ -27,7 +34,7 @@ interface LeaveRequest {
 
 interface NormalizedEmployeeAttendance {
   name: string;
-  attendance: { [day: number]: string };
+  attendance: { [key: string]: string; [day: number]: string };
 }
 
 interface MonthlyReportModalProps {
@@ -50,6 +57,8 @@ interface MonthlyReportModalProps {
   tuNhienRecords?: any[];
   meizanRecords?: any[];
   attendanceSelectedCycle?: string;
+  cycleStartDate?: string;
+  cycleEndDate?: string;
   onOpenZaloShare?: (empName: string) => void;
 }
 
@@ -73,6 +82,8 @@ export default function MonthlyReportModal({
   tuNhienRecords = [],
   meizanRecords = [],
   attendanceSelectedCycle,
+  cycleStartDate,
+  cycleEndDate,
   onOpenZaloShare
 }: MonthlyReportModalProps) {
   const reportRef = useRef<HTMLDivElement>(null);
@@ -82,34 +93,15 @@ export default function MonthlyReportModal({
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
   const [historyList, setHistoryList] = useState<any[]>([]);
 
-  // 1. Subscribe to approved leave requests for attendance calculation
+  // 1. Subscribe to approved leave requests & attendance history via shared stores
   useEffect(() => {
     if (!isOpen) return;
-    const unsubscribe = onSnapshot(collection(db, 'leave_requests'), (snapshot) => {
-      const list: LeaveRequest[] = [];
-      snapshot.forEach((doc) => {
-        list.push({ id: doc.id, ...doc.data() } as LeaveRequest);
-      });
-      setLeaveRequests(list);
-    }, (error) => {
-      console.error('Firestore LeaveRequest subscription failed in MonthlyReportModal:', error);
-    });
-    return () => unsubscribe();
-  }, [isOpen]);
-
-  // Subscribe to real-time attendance history from Firestore
-  useEffect(() => {
-    if (!isOpen) return;
-    const unsubscribe = onSnapshot(collection(db, 'attendance_history'), (snapshot) => {
-      const list: any[] = [];
-      snapshot.forEach((doc) => {
-        list.push({ id: doc.id, ...doc.data() });
-      });
-      setHistoryList(list);
-    }, (error) => {
-      console.error('Firestore attendance_history subscription failed in MonthlyReportModal:', error);
-    });
-    return () => unsubscribe();
+    const unsubLeave = subscribeLeaveRequests((list) => setLeaveRequests(list as LeaveRequest[]));
+    const unsubHistory = subscribeAttendanceHistory((list) => setHistoryList(list));
+    return () => {
+      unsubLeave();
+      unsubHistory();
+    };
   }, [isOpen]);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -163,42 +155,54 @@ export default function MonthlyReportModal({
   const targetEmployee = isEmployeeView ? (currentUser?.name || '') : currentEmployeeName;
   const isAllSelected = targetEmployee === 'Tất cả' || !targetEmployee;
 
-  const now = new Date();
-  const currentActiveMonth = now.getDate() >= 21 ? (now.getMonth() === 11 ? 0 : now.getMonth() + 1) : now.getMonth();
-  const currentActiveYear = now.getDate() >= 21 && now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear();
-  const defaultAttendanceCycle = `${currentActiveYear}-${currentActiveMonth}`;
+  const effectiveConfigStart = useMemo(
+    () => (isValidIsoDateRange(cycleStartDate, cycleEndDate) ? cycleStartDate : (isValidIsoDateRange(startDate, endDate) ? startDate : undefined)),
+    [cycleStartDate, cycleEndDate, startDate, endDate]
+  );
+  const effectiveConfigEnd = useMemo(
+    () => (isValidIsoDateRange(cycleStartDate, cycleEndDate) ? cycleEndDate : (isValidIsoDateRange(startDate, endDate) ? endDate : undefined)),
+    [cycleStartDate, cycleEndDate, startDate, endDate]
+  );
 
-  // 2 cycles matching AttendanceSystem: current active cycle and 1 immediately preceding cycle
-  const cycleOptions = useMemo(() => {
-    return Array.from({ length: 2 }).map((_, idx) => {
-      const d = new Date();
-      d.setDate(20);
-      d.setFullYear(currentActiveYear);
-      d.setMonth(currentActiveMonth - idx);
-      const m = d.getMonth();
-      const y = d.getFullYear();
-      const label = `Chu kỳ ${(m + 1) < 10 ? '0' + (m + 1) : (m + 1)}/${y}`;
-      const value = `${y}-${m}`;
-      return { label, value, month: m, year: y };
-    });
-  }, [currentActiveYear, currentActiveMonth]);
+  // 2 cycles matching AttendanceSystem: current configured cycle and 1 immediately preceding cycle
+  const cycleOptions = useMemo(
+    () => getAttendanceCycleOptions(effectiveConfigStart, effectiveConfigEnd),
+    [effectiveConfigStart, effectiveConfigEnd]
+  );
+  const currentActiveYear = cycleOptions[0].year;
+  const currentActiveMonth = cycleOptions[0].month;
+  const defaultAttendanceCycle = cycleOptions[0].value;
 
   // Attendance cycle filter state mapped with AttendanceSystem
   const [selectedCycle, setSelectedCycle] = useState<string>(
     attendanceSelectedCycle || defaultAttendanceCycle
   );
 
+  const prevDefaultCycleRef = useRef<string>(defaultAttendanceCycle);
+
   useEffect(() => {
-    if (attendanceSelectedCycle) {
+    if (attendanceSelectedCycle && cycleOptions.some(opt => opt.value === attendanceSelectedCycle)) {
       setSelectedCycle(attendanceSelectedCycle);
     }
-  }, [attendanceSelectedCycle]);
+  }, [attendanceSelectedCycle, cycleOptions]);
+
+  useEffect(() => {
+    const prevDefault = prevDefaultCycleRef.current;
+    const isValid = cycleOptions.some(opt => opt.value === selectedCycle);
+    if (defaultAttendanceCycle !== prevDefault) {
+      if (selectedCycle === prevDefault || !isValid) {
+        setSelectedCycle(defaultAttendanceCycle);
+      }
+      prevDefaultCycleRef.current = defaultAttendanceCycle;
+    } else if (!selectedCycle || !isValid) {
+      setSelectedCycle(defaultAttendanceCycle);
+    }
+  }, [cycleOptions, defaultAttendanceCycle, selectedCycle]);
 
   const isCurrentCycle = useMemo(() => {
     if (!selectedCycle) return true;
-    const currentActiveCycle = `${currentActiveYear}-${currentActiveMonth}`;
-    return selectedCycle === currentActiveCycle;
-  }, [selectedCycle, currentActiveYear, currentActiveMonth]);
+    return selectedCycle === defaultAttendanceCycle;
+  }, [selectedCycle, defaultAttendanceCycle]);
 
   // Helpers for formatting
   const formatMoney = (num: number) => {
@@ -645,7 +649,7 @@ export default function MonthlyReportModal({
   const ndfcSubProducts = useMemo(() => productGroupsList.filter(p => p.cat === 'NDFC'), [productGroupsList]);
 
   // --- CALCULATION 5: CAMPAIGNS (CTTB) ---
-  const programsList = ['Thuê Kệ', 'Nước Rửa Chén', 'Giặt Xả', 'TRÀ VINATEA', 'Gạo', 'Nam Dương', 'Mắm 584NT', 'Trưng Bày Tự Nhiên'];
+  const programsList = ['Thuê Kệ', 'CTTB MEIZAN', 'Nam Dương', 'Nước Rửa Chén', 'Giặt Xả', 'Gạo', 'Mắm 584NT', 'TRÀ VINATEA', 'Trưng Bày Tự Nhiên'];
   
   const cttbSummary = useMemo(() => {
     let totalThamGia = 0;
@@ -657,6 +661,18 @@ export default function MonthlyReportModal({
       return clean(aStr) === clean(bStr);
     };
 
+    const hasSheetData = Boolean(
+      (cttbData && Object.keys(cttbData).length > 0) ||
+      (tuNhienRecords && tuNhienRecords.length > 0) ||
+      (trungBayListData && trungBayListData.length > 0)
+    );
+    const activeMeizanList =
+      meizanRecords && meizanRecords.length > 0
+        ? meizanRecords
+        : hasSheetData
+          ? []
+          : DEFAULT_MEIZAN_RECORDS;
+
     const targetEmployees = isAllSelected 
       ? sortAndFormatEmployeeNames(employees.map(e => e.name))
       : [targetEmployee];
@@ -665,9 +681,74 @@ export default function MonthlyReportModal({
       let thamGia = 0;
       let dat = 0;
       let khongBoAnh = 0;
+      const isTuNhien = cleanCompare(prog, 'Trưng Bày Tự Nhiên');
+      const isMeizan = cleanCompare(prog, 'CTTB MEIZAN');
 
       targetEmployees.forEach(emp => {
         let foundStats = false;
+
+        if (isTuNhien) {
+          if (tuNhienRecords && tuNhienRecords.length > 0) {
+            const rec = tuNhienRecords.find((r) => cleanCompare(r.employeeName, emp));
+            if (rec) {
+              thamGia += Math.max(0, rec.khThamGia || 0);
+              dat += Math.max(0, rec.khDat || 0);
+              khongBoAnh += Math.max(0, rec.khKhongBoAnh || 0);
+              return;
+            }
+          }
+          if (cttbData && Object.keys(cttbData).length > 0) {
+            const empKey = Object.keys(cttbData).find((k) => cleanCompare(k, emp));
+            if (empKey && cttbData[empKey]) {
+              const progKey = Object.keys(cttbData[empKey]).find((p) => cleanCompare(p, 'Trưng Bày Tự Nhiên'));
+              if (progKey && cttbData[empKey][progKey]) {
+                const entry = cttbData[empKey][progKey];
+                thamGia += Math.max(0, entry.khThamGia || 0);
+                dat += Math.max(0, entry.khDat || 0);
+                khongBoAnh += Math.max(0, entry.khKhongBoAnh || 0);
+                return;
+              }
+            }
+          }
+          if (!hasSheetData) {
+            const mockProgDetails = mockCttbEmployeeDetails['Trưng Bày Tự Nhiên']?.[emp];
+            if (mockProgDetails) {
+              thamGia += mockProgDetails.khThamGia || 0;
+              dat += mockProgDetails.khDat || 0;
+              khongBoAnh += mockProgDetails.khKhongBoAnh || 0;
+            }
+          }
+          return;
+        }
+
+        if (isMeizan) {
+          if (activeMeizanList && activeMeizanList.length > 0) {
+            const rec = activeMeizanList.find((r) => cleanCompare(r.employeeName, emp));
+            if (rec) {
+              const tg = Math.max(0, rec.khThamGia || 0);
+              const dt = Math.max(0, rec.khDat || 0);
+              const kba = rec.khKhongBoAnh !== undefined && rec.khKhongBoAnh !== null ? Math.max(0, rec.khKhongBoAnh) : Math.max(0, tg - dt);
+              thamGia += tg;
+              dat += dt;
+              khongBoAnh += kba;
+              return;
+            }
+          }
+          if (cttbData && Object.keys(cttbData).length > 0) {
+            const empKey = Object.keys(cttbData).find((k) => cleanCompare(k, emp));
+            if (empKey && cttbData[empKey]) {
+              const progKey = Object.keys(cttbData[empKey]).find((p) => cleanCompare(p, 'CTTB MEIZAN'));
+              if (progKey && cttbData[empKey][progKey]) {
+                const entry = cttbData[empKey][progKey];
+                thamGia += Math.max(0, entry.khThamGia || 0);
+                dat += Math.max(0, entry.khDat || 0);
+                khongBoAnh += Math.max(0, entry.khKhongBoAnh || 0);
+                return;
+              }
+            }
+          }
+          return;
+        }
 
         const getRowVal = (row: any, searchKeys: string[]) => {
           if (!row) return '';
@@ -682,9 +763,25 @@ export default function MonthlyReportModal({
           return '';
         };
 
-        // 1. Primary Source of Truth: Direct row-by-row count from trungBayListData (Danh Sách Trưng Bày)
-        if (trungBayListData && trungBayListData.length > 0) {
+        // 1. Primary Source of Truth: cttbData (parsed directly from "Sheet Tổng Hợp TB" tab, with Danh Sách Trưng Bày fallback merged in sheetParser)
+        if (cttbData && Object.keys(cttbData).length > 0) {
+          const empKey = Object.keys(cttbData).find(k => cleanCompare(k, emp));
+          if (empKey && cttbData[empKey]) {
+            const progKey = Object.keys(cttbData[empKey]).find(p => cleanCompare(p, prog) || matchProgramName(p, prog));
+            if (progKey && cttbData[empKey][progKey]) {
+              const entry = cttbData[empKey][progKey];
+              thamGia += entry.khThamGia || 0;
+              dat += entry.khDat || 0;
+              khongBoAnh += entry.khKhongBoAnh || 0;
+              foundStats = true;
+            }
+          }
+        }
+
+        // 2. Secondary Source of Truth: Direct row-by-row count from trungBayListData (Danh Sách Trưng Bày)
+        if (!foundStats && trungBayListData && trungBayListData.length > 0) {
           const empKeys = ['nhan vien', 'nhân viên', 'nv', 'employee', 'staff', 'b', 'saleman', 'tên nhân viên', 'ten nhan vien'];
+          const codeKeys = ['ma cttb', 'mã cttb', 'code', 'e'];
           const progKeys = ['ten cttb', 'tên cttb', 'cttb', 'chuong trinh', 'ten chuong trinh', 'tên chương trình', 'chuong trinh trung bay', 'chương trình trưng bày', 'f', 'program'];
           const photoKeys = ['so bo anh', 'số bộ ảnh', 'so luong bo anh', 'số lượng bộ ảnh', 'bo anh', 'bộ ảnh', 'h', 'photos'];
           const stdKeys = ['trang thai dat', 'trạng thái đạt', 'dat tieu chuan', 'đạt tiêu chuẩn', 'xet dat ds / sl', 'xét đạt ds / sl', 'dat chuan', 'đạt chuẩn', 'l', 'status', 'xet dat'];
@@ -696,12 +793,13 @@ export default function MonthlyReportModal({
 
           trungBayListData.forEach((row) => {
             const empInRow = getRowVal(row, empKeys) || row['B'] || '';
+            const codeInRow = getRowVal(row, codeKeys) || row['E'] || '';
             const progInRow = getRowVal(row, progKeys) || row['F'] || '';
+            const canonicalProg = matchCttbProgram(codeInRow, progInRow) || progInRow;
 
-            if (matchProgramName(progInRow, prog) && cleanCompare(empInRow, emp)) {
+            if ((matchProgramName(canonicalProg, prog) || matchProgramName(progInRow, prog)) && cleanCompare(empInRow, emp)) {
               matchCount++;
-              // Col F: Tên CTTB
-              const rawF = (getRowVal(row, progKeys) || row['F'] || '').toString().trim();
+              const rawF = canonicalProg.toString().trim();
               const lowerF = rawF.toLowerCase();
               if (rawF && lowerF !== 'tên cttb' && lowerF !== 'tên chương trình' && lowerF !== 'cttb' && lowerF !== 'f') {
                 rawKhThamGia++;
@@ -748,23 +846,8 @@ export default function MonthlyReportModal({
           }
         }
 
-        // 2. Secondary Source of Truth: Check from cttbData (parsed directly from "Sheet Tổng Hợp TB" tab)
-        if (!foundStats && cttbData && Object.keys(cttbData).length > 0) {
-          const empKey = Object.keys(cttbData).find(k => cleanCompare(k, emp));
-          if (empKey && cttbData[empKey]) {
-            const progKey = Object.keys(cttbData[empKey]).find(p => cleanCompare(p, prog));
-            if (progKey && cttbData[empKey][progKey]) {
-              const entry = cttbData[empKey][progKey];
-              thamGia += entry.khThamGia || 0;
-              dat += entry.khDat || 0;
-              khongBoAnh += entry.khKhongBoAnh || 0;
-              foundStats = true;
-            }
-          }
-        }
-
-        // 3. Fallback to mockCttbEmployeeDetails
-        if (!foundStats) {
+        // 3. Fallback to mockCttbEmployeeDetails only when live sheet data is absent
+        if (!foundStats && !hasSheetData) {
           const mockProgDetails = mockCttbEmployeeDetails[prog]?.[emp];
           if (mockProgDetails) {
             thamGia += mockProgDetails.khThamGia || 0;
@@ -801,41 +884,21 @@ export default function MonthlyReportModal({
       rate: totalThamGia > 0 ? (totalDat / totalThamGia) * 100 : 0,
       programs
     };
-  }, [cttbData, targetEmployee, isAllSelected, employees, trungBayListData]);
+  }, [cttbData, targetEmployee, isAllSelected, employees, trungBayListData, tuNhienRecords, meizanRecords]);
 
   // --- CALCULATION 6: ATTENDANCE SUMMARY (TỔNG KẾT CHẤM CÔNG) ---
   const attendanceCycleDates = useMemo(() => {
-    const cycleToUse = attendanceSelectedCycle || (() => {
-      const now = new Date();
-      const currentActiveMonth = now.getDate() >= 21 ? (now.getMonth() === 11 ? 0 : now.getMonth() + 1) : now.getMonth();
-      const currentActiveYear = now.getDate() >= 21 && now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear();
-      return `${currentActiveYear}-${currentActiveMonth}`;
-    })();
-
-    const parts = cycleToUse.split('-');
-    if (parts.length !== 2) return { startStr: '', endStr: '', dates: [] };
-
-    const selectedYear = parseInt(parts[0], 10);
-    const selectedMonth = parseInt(parts[1], 10);
-
-    const cycleStartYear = selectedMonth === 0 ? selectedYear - 1 : selectedYear;
-    const cycleStartMonth = selectedMonth === 0 ? 11 : selectedMonth - 1;
-    const cycleStartDate = new Date(cycleStartYear, cycleStartMonth, 21);
-    const cycleEndDate = new Date(selectedYear, selectedMonth, 20);
-
-    const dates: Date[] = [];
-    const tempDateForCycle = new Date(cycleStartDate);
-    while (tempDateForCycle <= cycleEndDate) {
-      dates.push(new Date(tempDateForCycle));
-      tempDateForCycle.setDate(tempDateForCycle.getDate() + 1);
-    }
-
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const startStr = `${cycleStartDate.getFullYear()}-${pad(cycleStartDate.getMonth() + 1)}-${pad(cycleStartDate.getDate())}`;
-    const endStr = `${cycleEndDate.getFullYear()}-${pad(cycleEndDate.getMonth() + 1)}-${pad(cycleEndDate.getDate())}`;
-
-    return { startStr, endStr, dates };
-  }, [attendanceSelectedCycle]);
+    const resolved = resolveAttendanceCycleDates(
+      selectedCycle || attendanceSelectedCycle,
+      effectiveConfigStart,
+      effectiveConfigEnd
+    );
+    return {
+      startStr: resolved.option.startDate,
+      endStr: resolved.option.endDate,
+      dates: resolved.dates,
+    };
+  }, [selectedCycle, attendanceSelectedCycle, effectiveConfigStart, effectiveConfigEnd]);
 
   const parsedDates = attendanceCycleDates.dates;
 
@@ -948,43 +1011,11 @@ export default function MonthlyReportModal({
   };
 
   const attendanceSummaries = useMemo(() => {
-    const getColKeyForDay = (day: number): string => {
-      if (day >= 1 && day <= 25) {
-        return String.fromCharCode(65 + day);
-      } else if (day >= 26 && day <= 34) {
-        return 'A' + String.fromCharCode(65 + (day - 26));
-      }
-      return '';
-    };
-
     const cleanStr = (val: any): string => {
       if (val === null || val === undefined) return '';
       const s = String(val).trim();
       if (s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') return '';
       return s;
-    };
-
-    const getDayStatusValue = (row: any, d: number): string => {
-      const letter = getColKeyForDay(d);
-      if (letter && row[letter] !== undefined && row[letter] !== null) {
-        const v = cleanStr(row[letter]);
-        if (v) return v;
-      }
-      const lowerLetter = letter.toLowerCase();
-      if (lowerLetter && row[lowerLetter] !== undefined && row[lowerLetter] !== null) {
-        const v = cleanStr(row[lowerLetter]);
-        if (v) return v;
-      }
-      
-      const padded = d < 10 ? `0${d}` : `${d}`;
-      const keysToTry = [`Ngày ${d}`, `Ngày ${padded}`, `ngay ${d}`, `ngay ${padded}`, `${d}`, padded];
-      for (const k of keysToTry) {
-        if (row[k] !== undefined && row[k] !== null) {
-          const v = cleanStr(row[k]);
-          if (v) return v;
-        }
-      }
-      return '';
     };
 
     const getEmployeeNameFromSheetRow = (row: any): string => {
@@ -1062,16 +1093,30 @@ export default function MonthlyReportModal({
     };
 
     const normalizedList: NormalizedEmployeeAttendance[] = [];
+    const headerLabels: string[] = (chamCongListData as any)?.headerLabels || [];
 
-    if (chamCongListData && chamCongListData.length > 0) {
+    if (!isCurrentCycle && historyList && historyList.length > 0) {
+      historyList
+        .filter(item => item.cycleId === selectedCycle)
+        .forEach(item => {
+          const name = cleanEmployeeName(item.employeeName || item.name || '');
+          if (!name) return;
+          if (!normalizedList.some(emp => emp.name.toLowerCase() === name.toLowerCase())) {
+            normalizedList.push({
+              name,
+              attendance: item.attendance || {}
+            });
+          }
+        });
+    }
+
+    if ((isCurrentCycle || normalizedList.length === 0) && chamCongListData && chamCongListData.length > 0) {
       chamCongListData.forEach((row) => {
         const name = getEmployeeNameFromSheetRow(row);
         if (!name) return;
+        if (normalizedList.some(emp => emp.name.toLowerCase() === name.toLowerCase())) return;
 
-        const attendanceMap: { [day: number]: string } = {};
-        for (let d = 1; d <= 31; d++) {
-          attendanceMap[d] = getDayStatusValue(row, d);
-        }
+        const attendanceMap = buildCycleAttendanceMapFromSheetRow(row, parsedDates, headerLabels);
 
         normalizedList.push({
           name,
@@ -1080,7 +1125,7 @@ export default function MonthlyReportModal({
       });
     }
 
-    if (historyList && historyList.length > 0) {
+    if (isCurrentCycle && historyList && historyList.length > 0) {
       historyList
         .filter(item => item.cycleId === selectedCycle)
         .forEach(item => {
@@ -1117,7 +1162,7 @@ export default function MonthlyReportModal({
         if (isSunday) return;
 
         const d = dateObj.getDate();
-        const raw = emp.attendance[d] || '';
+        const raw = resolveAttendanceMapValueForDate(emp.attendance, dateObj, parsedDates);
         const parsed = getAttendanceDetail(raw, d, emp.name, dateObj);
         if (parsed.type === 'ontime') ontime++;
         else if (parsed.type === 'late') late++;
@@ -1193,8 +1238,8 @@ export default function MonthlyReportModal({
               <ImageIcon className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-slate-800 text-sm sm:text-base">GỬI BÁO CÁO THÁNG</h3>
-              <p className="text-[11px] text-slate-500">Xem và xuất báo cáo ảnh độ nét cao để gửi Zalo</p>
+              <h3 className="font-bold text-slate-800 text-sm sm:text-base">Gửi Báo Cáo Tháng</h3>
+              
             </div>
           </div>
 
@@ -1284,6 +1329,8 @@ export default function MonthlyReportModal({
                 tuNhienRecords={tuNhienRecords}
                 meizanRecords={meizanRecords}
                 attendanceSelectedCycle={selectedCycle}
+                cycleStartDate={effectiveConfigStart}
+                cycleEndDate={effectiveConfigEnd}
               />
             </div>
 
@@ -1308,11 +1355,11 @@ export default function MonthlyReportModal({
               <button
                 type="button"
                 onClick={() => onOpenZaloShare(currentEmployeeName)}
-                className="px-3 py-1.5 sm:py-2 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 active:scale-95 shadow-xs"
+                className="w-9 h-9 bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 active:scale-95 shadow-xs"
                 title="Gửi báo cáo qua Zalo"
+                aria-label="Gửi báo cáo qua Zalo"
               >
-                <ZaloIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Gửi Zalo</span>
+                <ZaloIcon className="w-5 h-5 shrink-0" />
               </button>
             )}
 

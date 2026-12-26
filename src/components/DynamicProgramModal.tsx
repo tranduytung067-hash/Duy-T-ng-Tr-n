@@ -40,6 +40,7 @@ import {
 } from '../utils/competitionUtils';
 import { saveCompetitionProgram, deleteCompetitionProgram } from '../utils/competitionService';
 import { cleanEmployeeName } from '../utils/sheetParser';
+import { getDefaultColumnsForBaseProgram } from '../utils/thiDuaSummary';
 import { notify } from '../utils/notify';
 import { useDialogFocus } from '../utils/useDialogFocus';
 
@@ -176,7 +177,6 @@ export default function DynamicProgramModal({
       setShortTitle(programToEdit.shortTitle || '');
       setTime(programToEdit.time || '');
       setSheetTab(programToEdit.sheetTab || 'Tổng hợp thi đua');
-      setRange(programToEdit.range || '');
       setIntro(programToEdit.intro || '');
       setIsActive(programToEdit.isActive === true && programToEdit.isArchived !== true);
       setConditions(programToEdit.conditions || []);
@@ -185,9 +185,32 @@ export default function DynamicProgramModal({
 
       if (programToEdit.columns && programToEdit.columns.length > 0) {
         setColumns(JSON.parse(JSON.stringify(programToEdit.columns)));
+        setRange(programToEdit.range || '');
       } else {
-        // Generate default columns from template
-        applyTemplate(DYNAMIC_PROGRAM_TEMPLATES[0], 'BK');
+        // Preserve existing program metadata; only derive initial column list for this program
+        const baseCols = getDefaultColumnsForBaseProgram(programToEdit.id);
+        if (baseCols && baseCols.length > 0) {
+          setColumns(baseCols);
+          setRange(programToEdit.range || `${baseCols[0].colLetter}2:${baseCols[baseCols.length - 1].colLetter}11`);
+        } else {
+          const startLetter = programToEdit.range
+            ? (programToEdit.range.split(':')[0] || 'BK').replace(/[^A-Za-z]/g, '').toUpperCase() || 'BK'
+            : 'BK';
+          const baseIdx = isValidColLetter(startLetter) ? colLetterToIndex(startLetter) : 62;
+          const fallbackCols: DynamicColumnConfig[] = DYNAMIC_PROGRAM_TEMPLATES[0].columns.map((c, i) => ({
+            id: `col_${Date.now()}_${i}`,
+            label: c.label,
+            colLetter: indexToColLetter(baseIdx + c.offset),
+            role: c.role,
+            format: c.format || 'text',
+            isVisible: true
+          }));
+          setColumns(fallbackCols);
+          setRange(
+            programToEdit.range ||
+              `${fallbackCols[0].colLetter}2:${fallbackCols[fallbackCols.length - 1].colLetter}11`
+          );
+        }
       }
     } else {
       // New program: apply default template starting at column BK
@@ -465,7 +488,7 @@ export default function DynamicProgramModal({
 
     columns.forEach((c) => {
       if (c.role === 'employee_name') {
-        totals[c.id] = 'TỔNG CỘNG';
+        totals[c.id] = 'TỔNG';
         return;
       }
 
@@ -708,9 +731,7 @@ export default function DynamicProgramModal({
                     Cấu Trúc Động
                   </span>
                 </div>
-                <p className="text-xs text-emerald-100/90 mt-0.5">
-                  Tự động ánh xạ dải ô & cột từ Sheet &ldquo;Tổng Hợp Thi Đua&rdquo; mà không cần viết lại mã nguồn
-                </p>
+                
               </div>
             </div>
 
@@ -956,9 +977,9 @@ export default function DynamicProgramModal({
 
                   {/* Columns Table / Form */}
                   <div className="border border-slate-200 rounded-xl overflow-x-auto">
-                    <table className="w-full text-left text-xs border-collapse min-w-[700px]">
+                    <table className="app-data-table w-full text-left text-xs border-collapse min-w-[700px]">
                       <thead>
-                        <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
+                        <tr className="bg-slate-50 text-slate-700 font-bold text-xs md:text-[13px] lg:text-sm border-b border-slate-200">
                           <th className="py-2.5 px-3 w-10 text-center">#</th>
                           <th className="py-2.5 px-3 w-48">Tên Cột Hiển Thị</th>
                           <th className="py-2.5 px-3 w-28">Cột Sheet</th>
@@ -967,7 +988,7 @@ export default function DynamicProgramModal({
                           <th className="py-2.5 px-3 w-24 text-center">Thao Tác</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200">
+                      <tbody className="divide-y divide-slate-200 text-[11px] md:text-xs">
                         {columns.map((col, idx) => {
                           const isColValid = isValidColLetter(col.colLetter);
                           return (
@@ -1026,7 +1047,7 @@ export default function DynamicProgramModal({
                                   <option value="employee_name">Tên Nhân Viên</option>
                                   <option value="target">Chỉ Tiêu</option>
                                   <option value="actual">Thực Hiện</option>
-                                  <option value="percentage">% Hoàn Thành</option>
+                                  <option value="percentage">Hoàn Thành</option>
                                   <option value="evaluation">Xét Thưởng</option>
                                   <option value="bonus">Tiền Thưởng (₫)</option>
                                   <option value="general">Dữ Liệu Khác</option>
@@ -1243,7 +1264,7 @@ export default function DynamicProgramModal({
                     </div>
                     <div>
                       <div className="text-xs font-bold text-emerald-950">
-                        XEM TRƯỚC DỮ LIỆU THỰC TẾ TỪ GOOGLE SHEET
+                        Xem Trước Dữ Liệu Thực Tế Từ Google Sheet
                       </div>
                       <div className="text-[11px] text-emerald-800">
                         Bảng dưới đây trích xuất dữ liệu của 8 nhân viên bán hàng theo đúng cấu hình các cột {columns.map((c) => c.colLetter).join(', ')} từ Tab &ldquo;{sheetTab}&rdquo;.
@@ -1261,13 +1282,13 @@ export default function DynamicProgramModal({
 
                 {/* Table Preview */}
                 <div className="border border-slate-200 rounded-xl overflow-x-auto shadow-sm bg-white">
-                  <table className="w-full text-left text-xs border-collapse min-w-[650px]">
+                  <table className="app-data-table w-full text-left text-xs border-collapse min-w-[650px]">
                     <thead>
-                      <tr className="bg-gradient-to-r from-emerald-800 to-teal-800 text-white font-bold border-b border-emerald-900">
+                      <tr className="bg-slate-50 text-slate-700 font-bold text-xs md:text-[13px] lg:text-sm border-b border-slate-200">
                         {columns.map((c, colIdx) => (
                           <th
                             key={c.id}
-                            className={`py-2.5 px-3 ${colIdx > 0 ? 'border-l border-emerald-700/50' : ''} ${
+                            className={`py-2.5 px-3 ${colIdx > 0 ? 'border-l border-slate-200' : ''} ${
                               c.role === 'employee_name'
                                 ? 'text-left'
                                 : c.role === 'bonus' || c.role === 'target' || c.role === 'actual' || c.role === 'percentage'
@@ -1276,14 +1297,14 @@ export default function DynamicProgramModal({
                             }`}
                           >
                             <div className="whitespace-pre-line leading-tight">{c.label}</div>
-                            <div className="text-[10px] font-mono text-emerald-200 font-normal mt-0.5">
+                            <div className="text-[10px] font-mono text-slate-500 font-normal mt-0.5">
                               [Cột {c.colLetter}]
                             </div>
                           </th>
                         ))}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-200">
+                    <tbody className="divide-y divide-slate-200 text-[11px] md:text-xs">
                       {previewRows.map((r, rowIdx) => (
                         <tr key={rowIdx} className={rowIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}>
                           {columns.map((c, colIdx) => {
@@ -1315,7 +1336,7 @@ export default function DynamicProgramModal({
                       ))}
 
                       {/* Totals row */}
-                      <tr className="bg-emerald-50/80 font-bold border-t-2 border-emerald-300 text-slate-900">
+                      <tr className="app-table-total bg-slate-100 font-bold border-t-2 border-slate-300 text-slate-900 text-xs md:text-[13px] lg:text-sm">
                         {columns.map((c, colIdx) => {
                           const tot = previewTotals[c.id] || '-';
                           const isEmp = c.role === 'employee_name';
@@ -1325,16 +1346,16 @@ export default function DynamicProgramModal({
                           return (
                             <td
                               key={c.id}
-                              className={`py-2.5 px-3 ${colIdx > 0 ? 'border-l border-emerald-200' : ''} ${
+                              className={`py-2.5 px-3 ${colIdx > 0 ? 'border-l border-slate-200' : ''} ${
                                 isEmp
-                                  ? 'font-extrabold text-emerald-900'
+                                  ? 'font-bold text-slate-900'
                                   : isBonus
-                                  ? 'text-right font-extrabold text-emerald-800 text-sm'
+                                  ? 'text-right font-bold text-emerald-700'
                                   : isPct
-                                  ? 'text-right font-bold text-sky-800'
+                                  ? 'text-right font-bold text-sky-700'
                                   : c.role === 'target' || c.role === 'actual'
                                   ? 'text-right font-bold text-slate-900'
-                                  : 'text-center text-slate-500'
+                                  : 'text-center text-slate-600'
                               }`}
                             >
                               {tot}

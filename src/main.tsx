@@ -1,9 +1,10 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import {AppThemeProvider} from './theme/themeConfig';
 import './index.css';
 
-// Register Service Worker for PWA
+// Register Service Worker for PWA only in production; in dev, unregister any stale SW so Vite modules stay fresh
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js')
@@ -15,17 +16,25 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
       });
   });
 } else if ('serviceWorker' in navigator) {
-  // In development mode, also register to enable offline capabilities & PWA detection
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch((err) => {
-      console.log('[PWA] Dev SW:', err);
+  navigator.serviceWorker.getRegistrations().then((registrations) => {
+    registrations.forEach((reg) => {
+      reg.unregister().catch(() => {});
     });
-  });
+  }).catch(() => {});
+  if ('caches' in window) {
+    caches.keys().then((keys) => {
+      keys.forEach((key) => {
+        caches.delete(key).catch(() => {});
+      });
+    }).catch(() => {});
+  }
 }
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <AppThemeProvider>
+      <App />
+    </AppThemeProvider>
   </StrictMode>,
 );
 

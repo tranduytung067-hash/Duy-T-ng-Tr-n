@@ -15,23 +15,25 @@ import {
   FileText,
   ZoomIn,
   Settings,
-  LogOut,
-  Flag,
   Palette,
   ChevronDown,
+  Activity,
 } from 'lucide-react';
 import { AppZoomControl } from './AppZoomControl';
 import { useDialogFocus } from '../utils/useDialogFocus';
 import { renderAppIconElement, APP_ICON_OPTIONS } from './AppIconPickerModal';
+import { useAppTheme } from '../theme/themeConfig';
+import { TetCornerBlossomSVG, TetGoatMascotBadge } from './TetThemeAssets';
 
 export interface AppSidebarProps {
-  activeTab: 'trangchu' | 'doanhso' | 'kichhoat' | 'trungbay' | 'chamcong' | 'thidua' | 'tracuu' | 'taikhoan';
-  onSelectTab: (tab: 'trangchu' | 'doanhso' | 'kichhoat' | 'trungbay' | 'chamcong' | 'thidua' | 'tracuu' | 'taikhoan') => void;
+  activeTab: 'trangchu' | 'doanhso' | 'kichhoat' | 'trungbay' | 'chamcong' | 'thidua' | 'tracking' | 'tracuu' | 'taikhoan';
+  onSelectTab: (tab: 'trangchu' | 'doanhso' | 'kichhoat' | 'trungbay' | 'chamcong' | 'thidua' | 'tracking' | 'tracuu' | 'taikhoan') => void;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
   isMobileOpen: boolean;
   onCloseMobile: () => void;
   isSupervisor: boolean;
+  isTrackingSupervisor?: boolean;
   userRole: string;
   userName: string;
   userVtbh?: string;
@@ -40,8 +42,6 @@ export interface AppSidebarProps {
   onOpenMonthlyReport: () => void;
   onOpenZaloShare: () => void;
   onOpenProfileModal: () => void;
-  isNationalDayTheme: boolean;
-  onToggleNationalDayTheme: () => void;
   onLogout: () => void;
   appLogoIcon?: string;
   appLogoCustomUrl?: string;
@@ -49,7 +49,7 @@ export interface AppSidebarProps {
 }
 
 interface MenuItem {
-  id: 'trangchu' | 'doanhso' | 'kichhoat' | 'trungbay' | 'chamcong' | 'thidua' | 'tracuu' | 'taikhoan';
+  id: 'trangchu' | 'doanhso' | 'kichhoat' | 'trungbay' | 'chamcong' | 'thidua' | 'tracking' | 'tracuu' | 'taikhoan';
   label: string;
   shortLabel?: string;
   icon: React.ElementType;
@@ -65,18 +65,15 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   isMobileOpen,
   onCloseMobile,
   isSupervisor,
+  isTrackingSupervisor = false,
   userRole,
-  userName,
-  userAvatarUrl,
   onOpenMonthlyReport,
   onOpenProfileModal,
-  isNationalDayTheme,
-  onToggleNationalDayTheme,
-  onLogout,
   appLogoIcon = 'layers',
   appLogoCustomUrl = '',
   onOpenIconPicker,
 }) => {
+  const { isTetTheme } = useAppTheme();
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const [isZoomModalOpen, setIsZoomModalOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -109,7 +106,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     },
     {
       id: 'doanhso',
-      label: 'Số Bán & Doanh Số',
+      label: 'Số Bán',
       icon: BarChart3,
     },
     {
@@ -134,6 +131,12 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       icon: Calendar,
     },
     {
+      id: 'tracking',
+      label: 'Tracking',
+      icon: Activity,
+      visible: isTrackingSupervisor,
+    },
+    {
       id: 'tracuu',
       label: 'Tồn Kho',
       icon: Warehouse,
@@ -154,58 +157,104 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     const collapsed = !isMobileView && isCollapsed;
 
     return (
-      <div className="flex flex-col h-full select-none text-slate-700 bg-white">
-        {/* TOP BRAND / LOGO AREA */}
-        <div
-          className={`shrink-0 flex items-center border-b border-slate-200 transition-colors duration-200 ${
-            collapsed ? 'h-16 px-2 justify-center' : 'h-16 px-4 justify-between'
-          }`}
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            {/* App Logo Icon with customizable picker trigger */}
-            <button
-              type="button"
-              onClick={onOpenIconPicker}
-              title="Cài đặt biểu tượng ứng dụng (Bấm để đổi)"
-              className={`rounded-xl flex items-center justify-center shrink-0 border border-emerald-600/20 cursor-pointer group relative overflow-hidden ${
-                appLogoCustomUrl
-                  ? 'w-11 h-11'
-                  : `w-11 h-11 bg-gradient-to-br ${activeIconConfig.gradient} text-white font-bold text-sm`
-              }`}
-            >
-              {renderAppIconElement(appLogoIcon, appLogoCustomUrl, 'w-5 h-5 text-white')}
-              <span className="absolute bottom-0 right-0 w-3.5 h-3.5 bg-white/95 text-slate-700 rounded-tl-md flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                <Palette className="w-2.5 h-2.5 text-emerald-600" />
-              </span>
-            </button>
-
-            {/* Brand Title (hidden when collapsed) */}
-            {!collapsed && (
-              <div className="min-w-0 flex-1 flex flex-col justify-center">
-                <div className="flex items-center gap-1.5 leading-none">
-                  <span className="text-sm font-bold text-slate-900" title="Wilmar">
-                    Wilmar
-                  </span>
-                </div>
-                <div className="text-xs font-semibold leading-none mt-1 text-emerald-800" title="Marketing CLV">
-                  Marketing CLV
-                </div>
+      <div className="relative flex flex-col h-full select-none text-slate-700 bg-white overflow-hidden">
+        {isTetTheme && (
+          <TetCornerBlossomSVG className="absolute bottom-0 right-0 w-24 h-24 opacity-40 pointer-events-none" />
+        )}
+        {/* TOP FIXED BRAND HEADER: LOGO + INTEGRATED WILMAR MARKETING CLV COLLAPSE/EXPAND */}
+        <div className={`shrink-0 border-b ${isTetTheme ? 'border-[#F0E3DB] bg-[#FFF9F4]/60' : 'border-slate-200 bg-white'}`}>
+          <div
+            className={`flex items-center transition-colors duration-200 ${
+              collapsed ? 'py-2.5 px-2 flex-col gap-1.5' : 'h-14 px-3 justify-between gap-2'
+            }`}
+          >
+            {/* App Logo Icon (Supervisor can click to customize globally) */}
+            {isSupervisor && onOpenIconPicker ? (
+              <button
+                type="button"
+                onClick={onOpenIconPicker}
+                title="Cài đặt biểu tượng ứng dụng (Giám sát)"
+                className={`rounded-xl flex items-center justify-center shrink-0 border border-emerald-600/20 cursor-pointer group relative overflow-hidden ${
+                  appLogoCustomUrl
+                    ? 'w-10 h-10'
+                    : `w-10 h-10 bg-gradient-to-br ${activeIconConfig.gradient} text-white font-bold text-sm`
+                }`}
+              >
+                {renderAppIconElement(appLogoIcon, appLogoCustomUrl, 'w-5 h-5 text-white')}
+                <span className="absolute bottom-0 right-0 w-3.5 h-3.5 bg-white/95 text-slate-700 rounded-tl-md flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                  <Palette className="w-2.5 h-2.5 text-emerald-600" />
+                </span>
+              </button>
+            ) : (
+              <div
+                className={`rounded-xl flex items-center justify-center shrink-0 border border-emerald-600/20 overflow-hidden ${
+                  appLogoCustomUrl
+                    ? 'w-10 h-10'
+                    : `w-10 h-10 bg-gradient-to-br ${activeIconConfig.gradient} text-white font-bold text-sm`
+                }`}
+              >
+                {renderAppIconElement(appLogoIcon, appLogoCustomUrl, 'w-5 h-5 text-white')}
               </div>
             )}
-          </div>
 
-          {/* Close button on mobile */}
-          {isMobileView && (
-            <button
-              type="button"
-              onClick={onCloseMobile}
-              className="min-w-[44px] min-h-[44px] rounded-xl text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition-colors cursor-pointer flex items-center justify-center"
-              aria-label="Đóng menu"
-              title="Đóng menu"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+            {/* Integrated Wilmar Marketing CLV + Collapse/Expand Toggle on Desktop */}
+            {!isMobileView ? (
+              collapsed ? (
+                <button
+                  type="button"
+                  onClick={onToggleCollapse}
+                  className="w-full h-7 flex items-center justify-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-slate-600 hover:text-emerald-700 transition-colors cursor-pointer"
+                  aria-label="Mở rộng thanh menu"
+                  title="Mở rộng menu — Wilmar Marketing CLV"
+                >
+                  <span className="text-[9px] font-extrabold tracking-tight text-emerald-800">CLV</span>
+                  <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onToggleCollapse}
+                  className="min-w-0 flex-1 flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-xl hover:bg-emerald-50/70 transition-colors cursor-pointer group text-left"
+                  aria-label="Thu gọn menu"
+                  title="Thu gọn thanh menu"
+                >
+                  <div className="min-w-0 flex-1 flex flex-col justify-center">
+                    <span className="text-sm font-bold text-slate-900 leading-none truncate group-hover:text-emerald-900">
+                      Wilmar
+                    </span>
+                    <span className="text-xs font-semibold leading-none mt-1 text-emerald-800 truncate">
+                      Marketing CLV
+                    </span>
+                  </div>
+                  <span className="w-6 h-6 rounded-lg bg-slate-100 group-hover:bg-emerald-100 text-slate-500 group-hover:text-emerald-700 flex items-center justify-center shrink-0 transition-colors">
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </span>
+                </button>
+              )
+            ) : (
+              <>
+                <div className="min-w-0 flex-1 flex flex-col justify-center">
+                  <div className="flex items-center gap-1.5 leading-none">
+                    <span className="text-sm font-bold text-slate-900" title="Wilmar">
+                      Wilmar
+                    </span>
+                  </div>
+                  <div className="text-xs font-semibold leading-none mt-1 text-emerald-800" title="Marketing CLV">
+                    Marketing CLV
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onCloseMobile}
+                  className="min-w-[44px] min-h-[44px] rounded-xl text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition-colors cursor-pointer flex items-center justify-center shrink-0"
+                  aria-label="Đóng menu"
+                  title="Đóng menu"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
         {/* NAVIGATION MENUS LIST */}
@@ -219,6 +268,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 <button
                   type="button"
                   aria-current={isActive ? 'page' : undefined}
+                  title={collapsed ? item.label : undefined}
                   onClick={() => {
                     onSelectTab(item.id);
                     if (isMobileView) onCloseMobile();
@@ -231,12 +281,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   } ${
                     isActive
                       ? 'bg-emerald-600 text-white font-semibold'
-                      : 'text-slate-600 hover:text-emerald-800 hover:bg-emerald-50/70'
+                      : isTetTheme
+                        ? 'text-slate-600 hover:text-[#078D68] hover:bg-[#FFF3EC]'
+                        : 'text-slate-600 hover:text-emerald-800 hover:bg-emerald-50/70'
                   }`}
                 >
                   {/* Left Active Indicator */}
                   {isActive && !collapsed && (
-                    <div className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-white" />
+                    <div className={`absolute left-0 top-2 bottom-2 w-1 rounded-r-full ${isTetTheme ? 'bg-[#D9B66F]' : 'bg-white'}`} />
                   )}
 
                   {/* Icon */}
@@ -276,20 +328,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                     </div>
                   )}
                 </button>
-
-                {/* Hover Tooltip when Collapsed on Desktop */}
-                {collapsed && (
-                  <div className="hidden md:block absolute left-full top-1/2 -translate-y-1/2 ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-lg shadow-md border border-slate-800 whitespace-nowrap z-[99999] pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150">
-                    <div className="flex items-center gap-1.5">
-                      <span>{item.label}</span>
-                      {item.badge && (
-                        <span className="text-[10px] font-bold px-1 bg-emerald-500/30 text-emerald-300 rounded">
-                          {item.badge}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
               </div>
             );
           })}
@@ -298,6 +336,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           <div className="relative group pt-1" ref={moreMenuRef}>
             <button
               type="button"
+              title={collapsed ? 'Thêm tiện ích' : undefined}
               onClick={() => setIsMoreMenuOpen((prev) => !prev)}
               className={`w-full flex items-center transition-colors duration-150 cursor-pointer text-left relative ${
                 collapsed
@@ -331,20 +370,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               )}
             </button>
 
-            {/* Hover Tooltip for "Thêm" when Collapsed */}
-            {collapsed && !isMoreMenuOpen && (
-              <div className="hidden md:block absolute left-full top-1/2 -translate-y-1/2 ml-3 px-3 py-1.5 bg-slate-900 text-white text-xs font-semibold rounded-lg shadow-md border border-slate-800 whitespace-nowrap z-[99999] pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150">
-                Thêm tiện ích
-              </div>
-            )}
-
             {/* POPUP / POPOVER MENU FOR "THÊM" */}
             {isMoreMenuOpen && (
               <div
-                className={`absolute z-[99999] rounded-xl shadow-lg p-2 text-xs bg-white border border-slate-200 text-slate-700 ${
+                className={`z-[99999] rounded-xl shadow-lg p-2 text-xs bg-white border border-slate-200 text-slate-700 ${
                   collapsed
-                    ? 'left-full bottom-0 ml-3 w-56'
-                    : 'left-2 right-2 bottom-full mb-2'
+                    ? 'fixed left-[78px] top-28 w-56'
+                    : 'absolute left-2 right-2 bottom-full mb-2'
                 }`}
               >
                 <div className="px-2 py-1 mb-1 flex items-center justify-between text-xs font-bold border-b border-slate-200 text-slate-800">
@@ -388,42 +420,21 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                     <span className="font-semibold truncate">Thu Phóng Giao Diện</span>
                   </button>
 
-                  {/* Chủ Đề Quốc Khánh 2/9 */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onToggleNationalDayTheme();
-                    }}
-                    className="w-full min-h-[44px] sm:min-h-[38px] flex items-center justify-between px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer text-slate-700 hover:bg-emerald-50 hover:text-emerald-800"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Flag className="w-4 h-4 text-rose-600 shrink-0" />
-                      <span className="font-semibold truncate">Chủ Đề 2/9</span>
-                    </div>
-                    <span
-                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                        isNationalDayTheme
-                          ? 'bg-rose-600 text-white'
-                          : 'bg-slate-100 text-slate-600'
-                      }`}
+                  {/* Cài Đặt Biểu Tượng App (Giám Sát) */}
+                  {isSupervisor && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenIconPicker?.();
+                        setIsMoreMenuOpen(false);
+                        if (isMobileView) onCloseMobile();
+                      }}
+                      className="w-full min-h-[44px] sm:min-h-[38px] flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer text-slate-700 hover:bg-emerald-50 hover:text-emerald-800"
                     >
-                      {isNationalDayTheme ? 'Bật' : 'Tắt'}
-                    </span>
-                  </button>
-
-                  {/* Cài Đặt Biểu Tượng App */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onOpenIconPicker?.();
-                      setIsMoreMenuOpen(false);
-                      if (isMobileView) onCloseMobile();
-                    }}
-                    className="w-full min-h-[44px] sm:min-h-[38px] flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer text-slate-700 hover:bg-emerald-50 hover:text-emerald-800"
-                  >
-                    <Palette className="w-4 h-4 shrink-0 text-emerald-600" />
-                    <span className="font-semibold truncate">Biểu Tượng Logo App</span>
-                  </button>
+                      <Palette className="w-4 h-4 shrink-0 text-emerald-600" />
+                      <span className="font-semibold truncate">Biểu Tượng Logo App</span>
+                    </button>
+                  )}
 
                   {/* Cài Đặt Giao Diện & Tài Khoản */}
                   <button
@@ -443,85 +454,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             )}
           </div>
         </div>
-
-        {/* BOTTOM USER INFO & COLLAPSE TOGGLE */}
-        <div className="shrink-0 border-t p-2 space-y-1.5 border-slate-200 bg-white">
-          {/* User mini badge */}
-          {!collapsed ? (
-            <div className="flex items-center gap-2 px-2 py-1.5 rounded-xl border bg-slate-50 border-slate-200">
-              <div className="w-8 h-8 rounded-lg overflow-hidden shrink-0 flex items-center justify-center font-bold text-white text-xs bg-emerald-600 border border-emerald-500/30">
-                {userAvatarUrl ? (
-                  <img
-                    referrerPolicy="no-referrer"
-                    src={userAvatarUrl}
-                    alt={userName}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  userName?.trim().split(' ').pop()?.[0]?.toUpperCase() || 'W'
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-semibold truncate leading-tight text-slate-900">
-                  {userName}
-                </div>
-                <div className="text-[11px] font-medium truncate mt-0.5 text-slate-500">
-                  {userRole === 'Admin' ? 'Giám Sát Thị Trường' : userRole}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onLogout}
-                className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-lg transition-colors cursor-pointer text-slate-500 hover:text-rose-600 hover:bg-rose-50"
-                aria-label="Đăng xuất"
-                title="Đăng xuất"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-          ) : (
-            <div className="flex justify-center">
-              <button
-                type="button"
-                onClick={onOpenProfileModal}
-                className="w-11 h-11 rounded-xl overflow-hidden bg-emerald-600 border border-emerald-500/30 flex items-center justify-center font-bold text-white text-xs hover:ring-2 hover:ring-emerald-500 transition-shadow cursor-pointer"
-                title={`Tài khoản: ${userName} (${userRole})`}
-              >
-                {userAvatarUrl ? (
-                  <img
-                    referrerPolicy="no-referrer"
-                    src={userAvatarUrl}
-                    alt={userName}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  userName?.trim().split(' ').pop()?.[0]?.toUpperCase() || 'W'
-                )}
-              </button>
-            </div>
-          )}
-
-          {/* Desktop Collapse / Expand Toggle Button */}
-          {!isMobileView && (
-            <button
-              type="button"
-              onClick={onToggleCollapse}
-              className={`w-full flex items-center justify-center gap-2 min-h-[44px] h-11 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer text-xs font-medium ${
-                collapsed ? 'px-0' : 'px-3'
-              }`}
-              title={collapsed ? 'Mở rộng thanh menu' : 'Thu gọn menu'}
-            >
-              {collapsed ? (
-                <ChevronRight className="w-4 h-4 text-slate-500" />
-              ) : (
-                <>
-                  <ChevronLeft className="w-4 h-4 text-slate-500" />
-                  <span className="text-xs truncate">Thu gọn menu</span>
-                </>
-              )}
-            </button>
-          )}
-        </div>
       </div>
     );
   };
@@ -531,7 +463,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       {/* DESKTOP SIDEBAR: Fixed/Sticky on the Left - White Background */}
       <aside
         id="app-desktop-sidebar"
-        className={`hidden md:block sticky top-0 h-screen shrink-0 z-40 bg-white border-r border-slate-200 transition-[width] duration-200 ease-in-out ${
+        className={`hidden lg:block sticky top-0 h-screen shrink-0 z-40 bg-white border-r transition-[width] duration-200 ease-in-out ${
+          isTetTheme ? 'border-[#F0E3DB]' : 'border-slate-200'
+        } ${
           isCollapsed ? 'w-[72px]' : 'w-[230px] lg:w-[240px]'
         }`}
       >
@@ -540,7 +474,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
       {/* MOBILE DRAWER: Slide-in overlay from the Left - Light White Background */}
       {isMobileOpen && (
-        <div className="md:hidden fixed inset-0 z-[99998] flex">
+        <div className="lg:hidden fixed inset-0 z-[99998] flex">
           {/* Backdrop */}
           <div
             className="app-modal-overlay fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity duration-200"
@@ -557,6 +491,15 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             className="relative w-[280px] max-w-[85vw] h-full bg-white border-r border-slate-200 z-[99999] shadow-lg flex flex-col"
           >
             {renderNavContent(true)}
+            {isTetTheme && (
+              <div className="px-4 py-2.5 border-t border-[#F0E3DB] bg-[#FFF3EC] flex items-center gap-2.5 shrink-0">
+                <TetGoatMascotBadge size="xs" />
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-[#202938] truncate">Xuân Đinh Mùi 2027</div>
+                  <div className="text-[10px] font-medium text-[#C93636] truncate">Tết Thanh Lịch</div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

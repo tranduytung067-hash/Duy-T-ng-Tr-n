@@ -201,11 +201,11 @@ export function matchCttbProgram(codeRaw: string | undefined | null, progRaw: st
     .trim();
 
   if (code === 'HOD00150' || prog.includes('meizan')) return 'CTTB MEIZAN';
-  if (code === 'HOD00127' || prog.includes('thue ke') || prog.includes('thue') || (prog.includes('ke') && !prog.includes('nuoc') && !prog.includes('rua'))) return 'Thuê Kệ';
+  if (code === 'HOD00152' || code === 'HOD00127' || prog.includes('thue ke') || prog.includes('thue') || (prog.includes('ke') && !prog.includes('nuoc') && !prog.includes('rua'))) return 'Thuê Kệ';
   if (code === 'HOD00144' || prog.includes('nam duong')) return 'Nam Dương';
   if (code === 'HOD00130' || prog.includes('nuoc rua chen') || prog.includes('rua chen') || prog.includes('nrc')) return 'Nước Rửa Chén';
   if (code === 'HOD00132' || prog.includes('giat xa') || prog.includes('giat') || prog.includes('xa')) return 'Giặt Xả';
-  if (code === 'T510900001' || prog.includes('gao')) return 'Gạo';
+  if (code === 'T510900003' || code === 'T510900001' || prog.includes('gao')) return 'Gạo';
   if (code === 'HOD00142' || prog.includes('584') || prog.includes('mam')) return 'Mắm 584NT';
   if (code === 'HOD00145' || prog.includes('tra') || prog.includes('vinatea')) return 'TRÀ VINATEA';
   if (prog.includes('tu nhien')) return 'Trưng Bày Tự Nhiên';
@@ -561,6 +561,127 @@ export async function fetchWithFallbacks(sheetId: string, tabNames: string[], ra
   return [];
 }
 
+const DEFAULT_CTTB_APP_SHEET_ID = '1E6-xeUlgBLqnir-hw6UgjPyBHgRr6R2sarAxaQ_vF8c';
+const CTTB_MASTER_SOURCE_SHEET_ID = '1bnK9k05DvOOLjJMCRqDWnuDAenM3H9-FG0RLzA07F-Y';
+const CTTB_LEGACY_TAB_ALIASES = [
+  'Danh Sách Trưng Bày', 'Danh Sách Trưng bày', 'Danh sach Trung bay', 'Danh sach trung bay',
+  'DS Trưng Bày', 'DS Trung Bay', 'Trung Bay', 'Trưng Bày', 'Danh Sách TB', 'Danh sach TB',
+  'Cơ sở', 'Cơ Sở', 'Co So', 'Co so', 'CS', 'CSDL', 'Data Trưng Bày', 'Data TB',
+  'Chi Tiết Trưng Bày', 'Chi Tiết TB', 'Chi Tiet TB', 'Chi Tiết', 'Chi tiet'
+];
+
+function normalizeCttbMasterRows(rows: any[]): any[] {
+  return rows.map((row: any) => {
+    const cell = (letter: string, index: number) => getRowCellValue(row, letter, index);
+    const status = String(cell('A', 0) ?? '').trim();
+    const visitDate = cell('D', 3);
+    const employee = String(cell('E', 4) ?? '').trim();
+    const customerCode = String(cell('J', 9) ?? '').trim();
+    const customerName = String(cell('K', 10) ?? '').trim();
+    const programCode = String(cell('Q', 16) ?? '').trim();
+    const programCategory = String(cell('C', 2) ?? '').trim();
+    const programDetail = String(cell('R', 17) ?? '').trim();
+    const programName = matchCttbProgram(programCode, programCategory + ' ' + programDetail) || programDetail || programCategory;
+    const level = cell('V', 21);
+    const photoRaw = cell('AF', 31);
+    const photoStatusCount = status.match(/(\d+(?:[.,]\d+)?)\s*b[oộ]\s*ảnh/i)?.[1];
+    const photoCount = photoRaw !== undefined && photoRaw !== null && String(photoRaw).trim() !== ''
+      ? String(photoRaw).trim()
+      : (/chưa có/i.test(status) ? '0' : (photoStatusCount || ''));
+    const photoResult = cell('AI', 34);
+    const actualVolume = cell('AB', 27);
+    const requiredVolume = cell('AA', 26);
+    const standardStatus = cell('AK', 36);
+    const mappedCells = [visitDate, employee, customerCode, customerName, programCode, programName, level, photoCount, photoResult, actualVolume, requiredVolume, standardStatus];
+    return {
+      ...row,
+      __isCttbMasterSource: true,
+      'Lịch VT': visitDate,
+      'Nhân Viên': employee,
+      'Tên Nhân Viên': employee,
+      'Mã Khách Hàng': customerCode,
+      'Mã KH': customerCode,
+      'Tên Khách Hàng': customerName,
+      'Tên KH': customerName,
+      'Mã CTTB': programCode,
+      'Tên CTTB': programName,
+      'Mức': level,
+      'Số Bộ Ảnh': photoCount,
+      'Đạt Ảnh': photoResult,
+      'Sản Lượng Đạt Được': actualVolume,
+      'Xét Sản Lượng': requiredVolume,
+      'Đạt Tiêu Chuẩn': standardStatus,
+      A: visitDate, B: employee, C: customerCode, D: customerName, E: programCode,
+      F: programName, G: level, H: photoCount, I: photoResult, J: actualVolume,
+      K: requiredVolume, L: standardStatus,
+      _rawCells: mappedCells.map((value: any) => ({ v: value == null ? '' : value }))
+    };
+  });
+}
+
+function parseCttbCsvRows(csvText: string): any[] {
+  const matrix: string[][] = [];
+  let row: string[] = [];
+  let value = '';
+  let quoted = false;
+  for (let i = 0; i < csvText.length; i++) {
+    const ch = csvText[i];
+    if (ch === '"') {
+      if (quoted && csvText[i + 1] === '"') { value += '"'; i++; }
+      else quoted = !quoted;
+    } else if (ch === ',' && !quoted) {
+      row.push(value); value = '';
+    } else if ((ch === '\n' || ch === '\r') && !quoted) {
+      if (ch === '\r' && csvText[i + 1] === '\n') i++;
+      row.push(value); value = '';
+      if (row.some(cell => cell.trim() !== '')) matrix.push(row);
+      row = [];
+    } else {
+      value += ch;
+    }
+  }
+  if (value || row.length) { row.push(value); matrix.push(row); }
+  if (matrix.length < 2) return [];
+  const headers = matrix[0].map((cell, index) => index === 0 ? cell.replace(/^\uFEFF/, '').trim() : cell.trim());
+  const rows: any[] = matrix.slice(1).map((cells, rowIndex) => {
+    const item: any = { _physicalRowIndex: rowIndex + 2 };
+    cells.forEach((cell, index) => {
+      const normalizedCell = cell.trim();
+      item[getExcelColumnLetter(index)] = normalizedCell;
+      const header = headers[index];
+      if (header) item[header] = normalizedCell;
+    });
+    item._rawCells = cells.map(cell => ({ v: cell.trim() }));
+    return item;
+  });
+  (rows as any).headerLabels = headers;
+  return rows;
+}
+
+async function fetchCttbMasterCsvRows(): Promise<any[]> {
+  try {
+    const url = 'https://docs.google.com/spreadsheets/d/' + CTTB_MASTER_SOURCE_SHEET_ID + '/export?format=csv&gid=2093146733&_t=' + Date.now();
+    const response = await fetch(url, { cache: 'no-store' });
+    if (!response.ok) return [];
+    const csvText = await response.text();
+    if (!csvText.includes('Tổng số bộ ảnh của KH') && !csvText.includes('Số Bộ Ảnh')) return [];
+    return parseCttbCsvRows(csvText);
+  } catch (error) {
+    console.warn('Không tải được CSV đầy đủ của DATA Trưng Bày, thử tiếp GViz.', error);
+    return [];
+  }
+}
+
+async function fetchTrungBaySourceRows(sheetId: string, forceRefresh: boolean): Promise<any[]> {
+  if (sheetId === DEFAULT_CTTB_APP_SHEET_ID || sheetId === CTTB_MASTER_SOURCE_SHEET_ID) {
+    const csvRows = await fetchCttbMasterCsvRows();
+    if (csvRows.length > 0) return normalizeCttbMasterRows(csvRows);
+    const sourceRows = await fetchWithFallbacks(CTTB_MASTER_SOURCE_SHEET_ID, ['DATA Trưng Bày'], 'A1:AK2000', forceRefresh, 1);
+    if (sourceRows.length > 0) return normalizeCttbMasterRows(sourceRows);
+  }
+  return fetchWithFallbacks(sheetId, CTTB_LEGACY_TAB_ALIASES, undefined, forceRefresh, 1);
+}
+
 /**
  * Core Orchestrator that downloads the multiple tabs in parallel, applies aliases, 
  * joins the datasets properly, and falls back gracefully to custom targets.
@@ -596,19 +717,14 @@ export async function loadGoogleSheetData(sheetId: string, forceRefresh: boolean
       'Bonus Năm', 'Bonus Nam', 'Bonus'
     ], undefined, forceRefresh),
     fetchWithFallbacks(sheetId, ['Tổng Hợp SB', 'Tong Hop SB', 'Tổng hợp SB', 'Tong hop SB'], undefined, forceRefresh),
-    fetchWithFallbacks(sheetId, ['Phân Quyền', 'Phan Quyen', 'Phần Quyền', 'Phần Quyên', 'Phân quyền', 'Phan quyen', 'Quyền', 'Quyen', 'Permissions'], undefined, forceRefresh),
+    fetchWithFallbacks(sheetId, ['Phân Quyền', 'Phan Quyen', 'Phần Quyền', 'Phần Quyên', 'Phân quyền', 'Phan quyen', 'Quyền', 'Quyen', 'Permissions'], undefined, forceRefresh, 1),
     fetchWithFallbacks(sheetId, [
       'DATA KÍCH HOẠT', 'Data Kích Hoạt', 'Data Kích hoạt', 'Data Kich Hoat',
       'Data_Kich_Hoat', 'Kích Hoạt Chi Tiết', 'Kich Hoat Chi Tiet',
       'Data Kich hoat', 'Kích Hoạt', 'Kich Hoat', 'KÍCH HOẠT',
       'Data KH', 'DS Kích Hoạt', 'Danh Sách Kích Hoạt', 'Data'
     ], undefined, forceRefresh, 1),
-    fetchWithFallbacks(sheetId, [
-      'Danh Sách Trưng Bày', 'Danh Sách Trưng bày', 'Danh sach Trung bay', 'Danh sach trung bay',
-      'DS Trưng Bày', 'DS Trung Bay', 'Trung Bay', 'Trưng Bày', 'Danh Sách TB', 'Danh sach TB',
-      'Cơ sở', 'Cơ Sở', 'Co So', 'Co so', 'CS', 'CSDL', 'Data Trưng Bày', 'Data TB', 'Chi Tiết Trưng Bày',
-      'Chi Tiết TB', 'Chi Tiet TB', 'Chi Tiết', 'Chi tiet'
-    ], undefined, forceRefresh, 1),
+    fetchTrungBaySourceRows(sheetId, forceRefresh),
     fetchWithFallbacks(sheetId, ['Chấm Công', 'Cham Cong', 'Chấm công', 'Cham cong', 'Att', 'Attendance', 'CHẤM CÔNG'], undefined, forceRefresh),
     fetchWithFallbacks(sheetId, ['Tăng Trưởng Năm', 'Tang Truong Nam', 'Tăng trưởng năm', 'Tang truong nam', 'Tăng Trưởng', 'Tang Truong', 'Growth'], undefined, forceRefresh),
     fetchWithFallbacks(sheetId, [
@@ -1934,30 +2050,27 @@ export async function loadGoogleSheetData(sheetId: string, forceRefresh: boolean
           };
         };
 
-        // Left Side: col A or B = Employee Name
+        // Left Side: col A or B = Employee Name; strictly read C (Tham Gia), D (Đạt), F (0 Bộ Ảnh)
         const empA = row['A'] || row['a'] || row['B'] || row['b'];
-        const leftThamGia = getVal('C', 'c', 'B', 'b');
+        const leftThamGia = getVal('C', 'c');
         const leftDat = getVal('D', 'd');
-        const left0BoAnh = getVal('F', 'f', 'E', 'e');
+        const left0BoAnh = getVal('F', 'f');
         if (empA) {
           addData(empA, currentLeftProg, leftThamGia, leftDat, left0BoAnh);
         }
 
-        // Right Side: col H or G or I = Employee Name
+        // Right Side: col H or G or I = Employee Name; strictly read J (Tham Gia), K (Đạt), M (0 Bộ Ảnh)
         const empH = row['H'] || row['h'] || row['I'] || row['i'] || row['G'] || row['g'];
         if (empH) {
           if (currentRightProg === 'CTTB MEIZAN' || currentLeftProg === 'TRÀ VINATEA' || physRow >= 34) {
             const mzThamGia = getVal('J', 'j');
             const mzDat = getVal('K', 'k');
-            let mz0BoAnh = getVal('M', 'm');
-            if (!mz0BoAnh && mzThamGia > 0) {
-              mz0BoAnh = Math.max(0, mzThamGia - mzDat);
-            }
+            const mz0BoAnh = getVal('M', 'm');
             addData(empH, 'CTTB MEIZAN', mzThamGia, mzDat, mz0BoAnh);
           } else {
-            const rightThamGia = getVal('J', 'j', 'I', 'i');
+            const rightThamGia = getVal('J', 'j');
             const rightDat = getVal('K', 'k');
-            const right0BoAnh = getVal('M', 'm', 'L', 'l');
+            const right0BoAnh = getVal('M', 'm');
             addData(empH, currentRightProg, rightThamGia, rightDat, right0BoAnh);
           }
         }
@@ -2039,10 +2152,13 @@ export async function loadGoogleSheetData(sheetId: string, forceRefresh: boolean
           if (empName && !isHeaderName(empName)) {
             const rawX = getExactCell(targetRow, 'X', 23);
             const rawY = getExactCell(targetRow, 'Y', 24);
+            const rawAA = getExactCell(targetRow, 'AA', 26);
 
             const khThamGia = parseFlexibleVolume(rawX);
             const khDat = parseFlexibleVolume(rawY);
-            const khKhongBoAnh = Math.max(0, khThamGia - khDat);
+            const khKhongBoAnh = String(rawAA ?? '').trim() !== ''
+              ? Math.max(0, parseFlexibleVolume(rawAA))
+              : Math.max(0, khThamGia - khDat);
             const rate = khThamGia > 0 ? (khDat / khThamGia) * 100 : 0;
 
             const normKey = empName.toLowerCase().normalize('NFC').trim();
@@ -2086,10 +2202,13 @@ export async function loadGoogleSheetData(sheetId: string, forceRefresh: boolean
 
         const rawX = getExactCell(r, 'X', 23);
         const rawY = getExactCell(r, 'Y', 24);
+        const rawAA = getExactCell(r, 'AA', 26);
 
         const khThamGia = parseFlexibleVolume(rawX);
         const khDat = parseFlexibleVolume(rawY);
-        const khKhongBoAnh = Math.max(0, khThamGia - khDat);
+        const khKhongBoAnh = String(rawAA ?? '').trim() !== ''
+          ? Math.max(0, parseFlexibleVolume(rawAA))
+          : Math.max(0, khThamGia - khDat);
         const rate = khThamGia > 0 ? (khDat / khThamGia) * 100 : 0;
 
         processedEmpNames.add(normKey);
@@ -2199,10 +2318,7 @@ export async function loadGoogleSheetData(sheetId: string, forceRefresh: boolean
 
           const khThamGia = parseFlexibleVolume(rawJ);
           const khDat = parseFlexibleVolume(rawK);
-          let kh0BoAnh = parseFlexibleVolume(rawM);
-          if (!kh0BoAnh && khThamGia > 0 && khDat < khThamGia) {
-            kh0BoAnh = Math.max(0, khThamGia - khDat);
-          }
+          const kh0BoAnh = Math.max(0, parseFlexibleVolume(rawM));
           const rate = parseFlexibleRate(rawL, khThamGia, khDat);
 
           const record: MeizanRecord = {
@@ -2235,8 +2351,12 @@ export async function loadGoogleSheetData(sheetId: string, forceRefresh: boolean
       defaultOrder.forEach((canonicalEmp, idx) => {
         const normKey = canonicalEmp.toLowerCase().normalize('NFC').trim();
         if (!processedMeizanEmpNames.has(normKey)) {
-          // Find any row matching this employee name in tongHopTbRows
-          const matchingRow = tongHopTbRows.find(r => {
+          // Find row matching this employee name strictly within the Meizan section
+          const matchingRow = tongHopTbRows.find((r, rIdx) => {
+            const pRow = r._physicalRowIndex ?? (rIdx + 2);
+            const iStr = String(getExactCell(r, 'I', 8) || '').toLowerCase();
+            const isMeizanRow = iStr.includes('meizan') || (pRow >= 30 && pRow <= 45 && !iStr);
+            if (!isMeizanRow) return false;
             const h = cleanEmployeeName(String(getExactCell(r, 'H', 7) ?? ''));
             return cleanNameCompare(h, canonicalEmp);
           });
@@ -2250,10 +2370,7 @@ export async function loadGoogleSheetData(sheetId: string, forceRefresh: boolean
 
             const khThamGia = parseFlexibleVolume(rawJ);
             const khDat = parseFlexibleVolume(rawK);
-            let kh0BoAnh = parseFlexibleVolume(rawM);
-            if (!kh0BoAnh && khThamGia > 0 && khDat < khThamGia) {
-              kh0BoAnh = Math.max(0, khThamGia - khDat);
-            }
+            const kh0BoAnh = Math.max(0, parseFlexibleVolume(rawM));
             const rate = parseFlexibleRate(rawL, khThamGia, khDat);
 
             processedMeizanEmpNames.add(normKey);
@@ -2312,8 +2429,8 @@ export async function loadGoogleSheetData(sheetId: string, forceRefresh: boolean
         }
       });
 
-      // 3. Fallback default meizan records if sheet has not loaded any
-      if (meizanRecordsList.length === 0) {
+      // 3. Fallback default meizan records ONLY if sheet has not loaded at all
+      if (meizanRecordsList.length === 0 && tongHopTbRows.length === 0) {
         const defaultMeizanSamples = [
           { rowNum: 32, employeeName: 'Lê Thị Hương', khThamGia: 1, khDat: 0, rate: 0, khKhongBoAnh: 1 },
           { rowNum: 33, employeeName: 'Nguyễn Thành Thực', khThamGia: 0, khDat: 0, rate: 0, khKhongBoAnh: 0 },
@@ -2455,7 +2572,7 @@ export async function loadGoogleSheetData(sheetId: string, forceRefresh: boolean
 
         const matchedEmp = matchCttbEmployee(emp);
         const matchedProg = matchCttbProgram(code, prog);
-        return Boolean(matchedEmp && matchedProg);
+        return row.__isCttbMasterSource ? Boolean(cust || custCode || emp) : Boolean(matchedEmp && matchedProg);
       });
 
       trungBayListData = rawFiltered.map((row: any) => {
@@ -2506,7 +2623,8 @@ export async function loadGoogleSheetData(sheetId: string, forceRefresh: boolean
         };
       });
 
-      // Aggregate all CTTB cards (except Trưng Bày Tự Nhiên) from "Danh Sách Trưng Bày"
+      // Aggregate CTTB cards (except Trưng Bày Tự Nhiên) from "Danh Sách Trưng Bày"
+      // without overwriting authoritative "Tổng Hợp TB" counts when Tổng Hợp TB was fetched.
       const cttbPrograms = [
         'Thuê Kệ',
         'CTTB MEIZAN',
@@ -2518,19 +2636,32 @@ export async function loadGoogleSheetData(sheetId: string, forceRefresh: boolean
         'TRÀ VINATEA'
       ];
 
-      // Initialize all standard employees
+      const hasTongHopTbData = Object.keys(cttbData).length > 0;
+      const hasMasterCttbSourceData = trungBayListData.some((row: any) => row.__isCttbMasterSource);
+      const rawCttbCounts: Record<string, Record<string, { khThamGia: number; khDat: number; khKhongBoAnh: number; target?: number; actual?: number }>> = {};
+
       DEFAULT_EMPLOYEE_ORDER.forEach((emp) => {
         if (!cttbData[emp]) {
           cttbData[emp] = {};
         }
+        rawCttbCounts[emp] = {};
         cttbPrograms.forEach((prog) => {
-          cttbData[emp][prog] = {
+          rawCttbCounts[emp][prog] = {
             khThamGia: 0,
             khDat: 0,
             khKhongBoAnh: 0,
             target: 0,
             actual: 0
           };
+          if (!cttbData[emp][prog]) {
+            cttbData[emp][prog] = {
+              khThamGia: 0,
+              khDat: 0,
+              khKhongBoAnh: 0,
+              target: 0,
+              actual: 0
+            };
+          }
         });
       });
 
@@ -2539,12 +2670,12 @@ export async function loadGoogleSheetData(sheetId: string, forceRefresh: boolean
         const prog = row['Tên CTTB'];
         if (!emp || !prog || prog === 'Trưng Bày Tự Nhiên') return;
 
-        if (!cttbData[emp]) cttbData[emp] = {};
-        if (!cttbData[emp][prog]) {
-          cttbData[emp][prog] = { khThamGia: 0, khDat: 0, khKhongBoAnh: 0, target: 0, actual: 0 };
+        if (!rawCttbCounts[emp]) rawCttbCounts[emp] = {};
+        if (!rawCttbCounts[emp][prog]) {
+          rawCttbCounts[emp][prog] = { khThamGia: 0, khDat: 0, khKhongBoAnh: 0, target: 0, actual: 0 };
         }
 
-        const entry = cttbData[emp][prog];
+        const entry = rawCttbCounts[emp][prog];
         entry.khThamGia++;
 
         // Đạt Tiêu Chuẩn (Col L)
@@ -2564,20 +2695,39 @@ export async function loadGoogleSheetData(sheetId: string, forceRefresh: boolean
         entry.actual = entry.khDat;
       });
 
-      // Update meizanRecordsList with exact verified numbers from Danh Sách Trưng Bày
-      meizanRecordsList.length = 0;
-      DEFAULT_EMPLOYEE_ORDER.forEach((emp, idx) => {
-        const m = cttbData[emp]?.['CTTB MEIZAN'] || { khThamGia: 0, khDat: 0, khKhongBoAnh: 0 };
-        const rate = m.khThamGia > 0 ? (m.khDat / m.khThamGia) * 100 : 0;
-        meizanRecordsList.push({
-          rowNum: 32 + idx,
-          employeeName: emp,
-          khThamGia: m.khThamGia,
-          khDat: m.khDat,
-          rate,
-          khKhongBoAnh: m.khKhongBoAnh
+      // Merge rawCttbCounts into cttbData:
+      // - If Tổng Hợp TB wasn't fetched, use rawCttbCounts directly.
+      // - If Tổng Hợp TB WAS fetched, preserve Tổng Hợp TB values, and only fill from rawCttbCounts
+      //   when Tổng Hợp TB has 0 for a (emp, prog) pair that actually has rows in Danh Sách Trưng Bày.
+      Object.entries(rawCttbCounts).forEach(([emp, progMap]) => {
+        if (!cttbData[emp]) cttbData[emp] = {};
+        Object.entries(progMap).forEach(([prog, rawEntry]) => {
+          const existing = cttbData[emp][prog];
+          if (!hasMasterCttbSourceData && (!hasTongHopTbData || !existing || (existing.khThamGia === 0 && rawEntry.khThamGia > 0))) {
+            cttbData[emp][prog] = { ...rawEntry };
+          }
         });
       });
+
+      // Update meizanRecordsList from Danh Sách Trưng Bày only if Tổng Hợp TB wasn't fetched
+      // or had zero Meizan totals while Danh Sách Trưng Bày has positive Meizan rows.
+      const totalMeizanFromRaw = Object.values(rawCttbCounts).reduce((sum, pMap) => sum + (pMap['CTTB MEIZAN']?.khThamGia || 0), 0);
+      const totalMeizanFromSummary = meizanRecordsList.reduce((sum, r) => sum + (r.khThamGia || 0), 0);
+      if (!hasTongHopTbData || (totalMeizanFromSummary === 0 && totalMeizanFromRaw > 0)) {
+        meizanRecordsList.length = 0;
+        DEFAULT_EMPLOYEE_ORDER.forEach((emp, idx) => {
+          const m = cttbData[emp]?.['CTTB MEIZAN'] || { khThamGia: 0, khDat: 0, khKhongBoAnh: 0 };
+          const rate = m.khThamGia > 0 ? (m.khDat / m.khThamGia) * 100 : 0;
+          meizanRecordsList.push({
+            rowNum: 32 + idx,
+            employeeName: emp,
+            khThamGia: m.khThamGia,
+            khDat: m.khDat,
+            rate,
+            khKhongBoAnh: m.khKhongBoAnh
+          });
+        });
+      }
     }
   } catch (err) {
     console.warn('Không thể nạp Tab Danh Sách Trưng Bày / Cơ Sở từ Google Sheet', err);
@@ -3533,14 +3683,14 @@ export function parseThiDuaBlocks(rawRows: any[], sheetId?: string, dynamicProgr
   }
 
   const SPECS = [
-    { programName: 'Thi đua Bột Ngọt', startCol: 'A', endCol: 'E', range: 'A2:E11', empCol: 'B' },
-    { programName: 'Thi đua MCC', startCol: 'G', endCol: 'N', range: 'G2:N11', empCol: 'H' },
-    { programName: 'Thi đua Gạo', startCol: 'P', endCol: 'U', range: 'P2:U11', empCol: 'Q' },
-    { programName: 'Thi đua NRC Cao Cấp', startCol: 'W', endCol: 'AC', range: 'W2:AC11', empCol: 'X' },
-    { programName: 'Thi đua Giặt Xả', startCol: 'AE', endCol: 'AO', range: 'AE2:AO11', empCol: 'AF' },
-    { programName: 'Thi đua NRC Quế', startCol: 'AQ', endCol: 'AV', range: 'AQ2:AV11', empCol: 'AR' },
-    { programName: 'Thi đua Tổng Sản Lượng HPC', startCol: 'AX', endCol: 'BC', range: 'AX2:BC11', empCol: 'AX' },
-    { programName: 'Thi đua Tổng Sản Lượng Bột Mì', startCol: 'BE', endCol: 'BI', range: 'BE2:BI11', empCol: 'BE' }
+    { programId: 'bot_ngot', programName: 'Thi đua Bột Ngọt', startCol: 'A', endCol: 'E', range: 'A2:E11', empCol: 'B' },
+    { programId: 'mcc', programName: 'Thi đua MCC', startCol: 'G', endCol: 'N', range: 'G2:N11', empCol: 'H' },
+    { programId: 'gao', programName: 'Thi Đua Gạo', startCol: 'P', endCol: 'U', range: 'P2:U11', empCol: 'Q' },
+    { programId: 'nrc_cao_cap', programName: 'Thi đua NRC Cao Cấp', startCol: 'W', endCol: 'AC', range: 'W2:AC11', empCol: 'X' },
+    { programId: 'giat_xa', programName: 'Thi đua Giặt Xả', startCol: 'AE', endCol: 'AO', range: 'AE2:AO11', empCol: 'AF' },
+    { programId: 'nrc_que', programName: 'Thi đua NRC Quế', startCol: 'AQ', endCol: 'AV', range: 'AQ2:AV11', empCol: 'AR' },
+    { programId: 'tong_san_luong_hpc', programName: 'Thi đua Tổng Sản Lượng HPC', startCol: 'AX', endCol: 'BC', range: 'AX2:BC11', empCol: 'AX' },
+    { programId: 'bot_mi_meizan', programName: 'Thi đua Tổng Sản Lượng Bột Mì', startCol: 'BE', endCol: 'BI', range: 'BE2:BI11', empCol: 'BE' }
   ];
 
   const blocks: ThiDuaBlock[] = [];
@@ -3569,6 +3719,11 @@ export function parseThiDuaBlocks(rawRows: any[], sheetId?: string, dynamicProgr
   const candidateDataRows = rawRows.filter(r => r !== headerRow && !isPureHeaderRow(r) && !isSummaryRow(r));
 
   SPECS.forEach((spec, specIdx) => {
+    const liveOverride = dynamicPrograms?.find((p) => p.id === spec.programId);
+    if (liveOverride && Array.isArray(liveOverride.columns) && liveOverride.columns.length > 0) {
+      return;
+    }
+
     const startIdx = colLetterToIdx(spec.startCol);
     const endIdx = colLetterToIdx(spec.endCol);
 
@@ -3709,8 +3864,10 @@ export function parseThiDuaBlocks(rawRows: any[], sheetId?: string, dynamicProgr
       return nameA.localeCompare(nameB, 'vi');
     });
 
+    const liveConfig = dynamicPrograms?.find((p) => p.id === spec.programId);
     blocks.push({
-      programName: spec.programName,
+      programId: spec.programId,
+      programName: liveConfig?.title || spec.programName,
       startCol: spec.startCol,
       endCol: spec.endCol,
       range: spec.range,
@@ -3719,10 +3876,15 @@ export function parseThiDuaBlocks(rawRows: any[], sheetId?: string, dynamicProgr
     });
   });
 
-  // Dynamically parse custom competition programs created by Supervisor
+  // Dynamically parse custom competition programs created by Supervisor or base programs with custom column mappings
   if (dynamicPrograms && dynamicPrograms.length > 0) {
-    const customPrograms = dynamicPrograms.filter(
-      (p) => p.isCustom || !SPECS.some((s) => s.programName.toLowerCase().includes(p.title.toLowerCase()) || s.programName.toLowerCase().includes(p.shortTitle.toLowerCase()))
+    const knownSpecIds = new Set(SPECS.map((s) => s.programId));
+    const uniqueDynamicMap = new Map<string, CompetitionProgramConfig>();
+    dynamicPrograms.forEach((p) => {
+      if (p && p.id) uniqueDynamicMap.set(p.id, p);
+    });
+    const customPrograms = Array.from(uniqueDynamicMap.values()).filter(
+      (p) => (Array.isArray(p.columns) && p.columns.length > 0) || !knownSpecIds.has(p.id)
     );
 
     // Trích xuất hàng thứ 10 của bảng Google Sheet (Hàng tổng cộng của các cột)
@@ -3791,10 +3953,10 @@ export function parseThiDuaBlocks(rawRows: any[], sheetId?: string, dynamicProgr
             summaryRowItem[cp.columns[i].id] = val;
           }
         });
-        summaryRowItem[empCol] = 'TỔNG CỘNG';
-        summaryRowItem['Tên Nhân Viên'] = 'TỔNG CỘNG';
-        summaryRowItem['Tên nhân viên'] = 'TỔNG CỘNG';
-        summaryRowItem['Nhân Viên'] = 'TỔNG CỘNG';
+        summaryRowItem[empCol] = 'TỔNG';
+        summaryRowItem['Tên Nhân Viên'] = 'TỔNG';
+        summaryRowItem['Tên nhân viên'] = 'TỔNG';
+        summaryRowItem['Nhân Viên'] = 'TỔNG';
       }
 
       const parsedRows: Record<string, string>[] = [];

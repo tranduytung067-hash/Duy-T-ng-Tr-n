@@ -4,7 +4,6 @@ import {
   RefreshCw,
   Award,
   AlertCircle,
-  TrendingUp,
   DollarSign,
   Users,
   CheckCircle2,
@@ -53,11 +52,14 @@ import {
   formatCellValue,
   buildProgramSpecs,
   getProgramColMap,
+  findMatchingThiDuaBlock,
   computeThiDuaEmployeeSummary,
   sortEmployeesByOriginalOrder,
 } from '../utils/thiDuaSummary';
 import { notify } from '../utils/notify';
 import { useDialogFocus } from '../utils/useDialogFocus';
+import { useAppTheme } from '../theme/themeConfig';
+import { TetCardAccent } from './TetThemeAssets';
 
 
 
@@ -104,6 +106,7 @@ export default function ThiDuaModule({
   currentUserName = 'Người Dùng',
   syncKey,
 }: ThiDuaModuleProps) {
+  const { isTetTheme } = useAppTheme();
   // Quyền Tạo & Chỉnh sửa Cột CT Thi Đua Mới: CHỈ DÀNH RIÊNG cho Giám Sát Thị Trường.
   // Các phân quyền còn lại (OM, Nhân viên, Saleman, v.v.) tuyệt đối không hiển thị chức năng này.
   const canCreateProgram = isMarketSupervisor !== undefined
@@ -556,7 +559,7 @@ export default function ThiDuaModule({
     const labelLower = colSpec.label.toLowerCase().replace(/[\s\n]+/g, ' ');
 
     if (labelLower.includes('nhân viên') || colCode === 'Mã NV' || (colSpec as any).role === 'employee_name') {
-      return 'TỔNG CỘNG';
+      return 'TỔNG';
     }
 
     // NẾU LÀ CHƯƠNG TRÌNH THỦ CÔNG (isCustom): LẤY DỮ LIỆU TỪ HÀNG THỨ 10 CỦA BẢNG GOOGLE SHEET
@@ -633,14 +636,14 @@ export default function ThiDuaModule({
 
     // Cột % Hoàn Thành: Luôn tính tỷ lệ = (Tổng Thực Hiện / Tổng Chỉ Tiêu) * 100, tuyệt đối không cộng dồn các giá trị %
     if (
+      (colSpec as any).role === 'percentage' ||
+      (colSpec as any).format === 'percentage' ||
       labelLower.includes('%') ||
       labelLower.includes('hoàn thành') ||
-      colCode === 'M' ||
-      colCode === 'T' ||
-      colCode === 'BA'
+      (!(spec as any).isCustom && (colCode === 'M' || colCode === 'T' || colCode === 'BA'))
     ) {
       // 1. Chương trình Thi đua MCC (Cột K: Chỉ Tiêu, Cột L: Thực Hiện, Cột M: % Hoàn Thành)
-      if (spec.id === 'mcc' || colCode === 'M') {
+      if (!(spec as any).isCustom && spec.id === 'mcc') {
         const totalChiTieu = rows.reduce((acc, r) => acc + parseCleanNumber(spec.getValue(r, 'K')), 0);
         const totalThucHien = rows.reduce((acc, r) => acc + parseCleanNumber(spec.getValue(r, 'L')), 0);
         if (totalChiTieu > 0) {
@@ -650,7 +653,7 @@ export default function ThiDuaModule({
       }
 
       // 2. Chương trình Thi Đua Gạo (Cột R: Chỉ Tiêu, Cột S: Thực Hiện, Cột T: % Hoàn Thành)
-      if (spec.id === 'gao' || colCode === 'T') {
+      if (!(spec as any).isCustom && spec.id === 'gao') {
         const totalChiTieu = rows.reduce((acc, r) => acc + parseCleanNumber(spec.getValue(r, 'R')), 0);
         const totalThucHien = rows.reduce((acc, r) => acc + parseCleanNumber(spec.getValue(r, 'S')), 0);
         if (totalChiTieu > 0) {
@@ -660,7 +663,7 @@ export default function ThiDuaModule({
       }
 
       // 3. Chương trình Thi đua Tổng Sản Lượng HPC (Cột AY: Chỉ Tiêu, Cột AZ: Thực Hiện, Cột BA: % Hoàn Thành)
-      if (spec.id === 'tong_san_luong_hpc' || colCode === 'BA') {
+      if (!(spec as any).isCustom && spec.id === 'tong_san_luong_hpc') {
         const totalChiTieu = rows.reduce((acc, r) => acc + parseCleanNumber(spec.getValue(r, 'AY')), 0);
         const totalThucHien = rows.reduce((acc, r) => acc + parseCleanNumber(spec.getValue(r, 'AZ')), 0);
         if (totalChiTieu > 0) {
@@ -670,7 +673,7 @@ export default function ThiDuaModule({
       }
 
       // 4. Chương trình Thi đua Tổng Sản Lượng Bột Mì (Cột BF: Chỉ Tiêu, Cột BG: Thực Hiện, Cột BOT_MI_PCT: % Hoàn Thành)
-      if (spec.id === 'bot_mi_meizan' || colCode === 'BOT_MI_PCT') {
+      if (!(spec as any).isCustom && spec.id === 'bot_mi_meizan') {
         const totalChiTieu = rows.reduce((acc, r) => acc + parseCleanNumber(spec.getValue(r, 'BF')), 0);
         const totalThucHien = rows.reduce((acc, r) => acc + parseCleanNumber(spec.getValue(r, 'BG')), 0);
         if (totalChiTieu > 0) {
@@ -679,12 +682,14 @@ export default function ThiDuaModule({
         return '-';
       }
 
-      // 5. Tìm tự động theo tên cột Chỉ Tiêu & Thực Hiện đối với các cấu hình bảng thi đua khác
+      // 5. Tìm tự động theo role hoặc tên cột Chỉ Tiêu & Thực Hiện
       const chiTieuCol = spec.columns.find((c) => {
+        if ((c as any).role === 'target') return true;
         const l = c.label.toLowerCase().replace(/[\s\n]+/g, ' ');
         return l.includes('chỉ tiêu');
       });
       const thucHienCol = spec.columns.find((c) => {
+        if ((c as any).role === 'actual') return true;
         const l = c.label.toLowerCase().replace(/[\s\n]+/g, ' ');
         return l.includes('thực hiện');
       });
@@ -745,20 +750,20 @@ export default function ThiDuaModule({
 
       {/* 1. PHÂN QUYỀN GIÁM SÁT: CARD TỔNG QUAN 3 CHỈ SỐ + NÚT XEM CHI TIẾT */}
       {!isEmployeeView && (
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3.5 sm:p-4 space-y-3">
-          {/* Header of Overview Card: Title + 1-Row Compact Action Strip */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+        <div className={`relative overflow-hidden bg-white rounded-xl border p-3.5 sm:p-4 space-y-3 ${
+          isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]' : 'border-slate-200'
+        }`}>
+          <TetCardAccent />
+          {/* Header of Overview Card: Title + Compact Action Strip */}
+          <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-2.5 relative z-10 ${
+            isTetTheme ? 'border-[#F0E3DB]' : 'border-slate-200'
+          }`}>
             <div className="flex items-center justify-between gap-2 min-w-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <TrendingUp className="w-4 h-4 text-emerald-600 shrink-0" />
-                <div className="min-w-0">
-                  <h2 className="text-xs sm:text-sm font-extrabold text-slate-900 uppercase tracking-tight truncate">
-                    Tổng Quan Thi Đua
-                  </h2>
-                  <span className="text-[10px] text-emerald-600 font-medium hidden sm:inline-block">
-                    Nguồn: Sheet Tổng hợp thi đua
-                  </span>
-                </div>
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                  Tổng quan thi đua
+                </h2>
+                
               </div>
             </div>
 
@@ -770,11 +775,11 @@ export default function ThiDuaModule({
                   setSchemeModalInitialId(null);
                   setIsSchemeModalOpen(true);
                 }}
-                className="h-9 sm:h-8 px-2.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1 transition-all cursor-pointer active:scale-95 shrink-0 whitespace-nowrap"
+                className="min-h-[44px] sm:min-h-[34px] px-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                 title="Xem & quản lý cơ cấu thi đua, bật/tắt chương trình"
               >
                 <FileText className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Cơ Cấu</span>
+                <span>Cơ cấu</span>
               </button>
 
               {/* Nút Tạo Chương Trình Mới */}
@@ -785,12 +790,12 @@ export default function ThiDuaModule({
                     setDynamicProgramToEdit(null);
                     setIsDynamicModalOpen(true);
                   }}
-                  className="h-9 sm:h-8 px-2.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1 transition-all cursor-pointer active:scale-95 shrink-0 whitespace-nowrap"
+                  className="min-h-[44px] sm:min-h-[34px] px-2.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                   title="Tạo chương trình thi đua mới với cấu trúc động"
                 >
                   <Plus className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span className="sm:hidden">Tạo Mới</span>
-                  <span className="hidden sm:inline">Tạo CT Mới</span>
+                  <span className="sm:hidden">Tạo mới</span>
+                  <span className="hidden sm:inline">Tạo CT mới</span>
                 </button>
               )}
 
@@ -799,7 +804,7 @@ export default function ThiDuaModule({
                 type="button"
                 disabled={isLoading}
                 onClick={() => loadData(true)}
-                className="h-9 sm:h-8 px-2.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1 transition-all cursor-pointer active:scale-95 disabled:opacity-50 shrink-0 whitespace-nowrap"
+                className="min-h-[44px] sm:min-h-[34px] px-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
                 title="Tải lại dữ liệu từ Sheet Tổng hợp thi đua"
               >
                 <RefreshCw className={`w-3.5 h-3.5 text-emerald-600 ${isLoading ? 'animate-spin' : ''}`} />
@@ -811,58 +816,63 @@ export default function ThiDuaModule({
                 type="button"
                 disabled={sharingProgramId === 'summary'}
                 onClick={() => handleShareZaloProgram('summary', 'Tổng Hợp Tiền Thưởng Theo Nhân Viên')}
-                className="h-9 sm:h-8 px-2.5 sm:px-3 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1 transition-all cursor-pointer active:scale-95 disabled:opacity-50 shrink-0 whitespace-nowrap"
+                className="min-h-[44px] min-w-[44px] sm:min-h-[34px] sm:min-w-[34px] w-11 h-11 sm:w-9 sm:h-9 bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-xl flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 shrink-0"
                 title="Gửi ảnh tổng tiền thưởng theo nhân viên qua Zalo"
+                aria-label="Gửi ảnh tổng tiền thưởng theo nhân viên qua Zalo"
               >
                 {sharingProgramId === 'summary' ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600 shrink-0" />
+                  <RefreshCw className="w-4 h-4 animate-spin text-[#0068FF] shrink-0" />
                 ) : (
-                  <ZaloIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <ZaloIcon className="w-5 h-5 shrink-0" />
                 )}
-                <span>{sharingProgramId === 'summary' ? 'Đang tạo...' : 'Gửi Zalo'}</span>
               </button>
             </div>
           </div>
 
-          {/* 3 KHUNG CHỈ SỐ: TỔNG TIỀN THƯỞNG, SỐ NV ĐẠT THƯỞNG, NÚT XEM CHI TIẾT THEO NV */}
-          <div className="grid grid-cols-3 gap-1.5 sm:gap-3 bg-emerald-50/40 p-2 sm:p-3 rounded-xl border border-emerald-100">
-            {/* 1. TỔNG TIỀN THƯỞNG */}
-            <div className="flex flex-col items-center justify-center text-center px-1 py-0.5">
-              <span className="text-[9px] sm:text-[11px] font-bold text-amber-800 uppercase tracking-wider line-clamp-1">
-                Tổng Tiền Thưởng
+          {/* 3 KHUNG CHỈ SỐ PHẲNG: Tổng tiền thưởng, Số NV đạt thưởng, Chi tiết NV */}
+          <div className={`grid grid-cols-3 divide-x bg-white rounded-xl border overflow-hidden ${
+            isTetTheme ? 'divide-[#F0E3DB] border-[#F0E3DB]' : 'divide-slate-200 border-slate-200'
+          }`}>
+            {/* 1. Tổng tiền thưởng */}
+            <div className="flex flex-col items-center justify-center text-center px-2 py-2.5">
+              <span className="text-[11px] sm:text-xs font-medium text-slate-600 line-clamp-1">
+                Tổng tiền thưởng
               </span>
-              <span className="text-xs sm:text-lg font-black text-amber-900 font-mono tracking-tight mt-0.5 whitespace-nowrap">
-                {grandTotalBonus > 0 ? grandTotalBonus.toLocaleString('vi-VN') : '0'} <span className="text-[9px] sm:text-xs font-sans font-bold">₫</span>
+              <span className="text-xs sm:text-lg font-bold text-amber-700 font-tabular tracking-tight mt-1 whitespace-nowrap">
+                {grandTotalBonus > 0 ? grandTotalBonus.toLocaleString('vi-VN') : '0'} <span className="text-[10px] sm:text-xs font-semibold">₫</span>
               </span>
             </div>
 
-            {/* 2. SỐ NV ĐẠT THƯỞNG */}
-            <div className="flex flex-col items-center justify-center text-center px-1 py-0.5 border-x border-emerald-200/80">
-              <span className="text-[9px] sm:text-[11px] font-bold text-emerald-800 uppercase tracking-wider line-clamp-1">
-                Số NV Đạt Thưởng
+            {/* 2. Số NV đạt thưởng */}
+            <div className="flex flex-col items-center justify-center text-center px-2 py-2.5">
+              <span className="text-[11px] sm:text-xs font-medium text-slate-600 line-clamp-1">
+                Số NV đạt thưởng
               </span>
-              <span className="text-xs sm:text-lg font-black text-emerald-700 tracking-tight mt-0.5 whitespace-nowrap">
+              <span className="text-xs sm:text-lg font-bold text-emerald-700 font-tabular tracking-tight mt-1 whitespace-nowrap">
                 {rewardedEmpCount} <span className="text-[10px] sm:text-xs font-medium text-slate-500">/ {employeeSummaryList.length}</span>
               </span>
             </div>
 
-            {/* 3. NÚT XEM CHI TIẾT THEO NHÂN VIÊN THAY THẾ CHO PHẦN TỔNG CHƯƠNG TRÌNH */}
+            {/* 3. Xem chi tiết theo nhân viên */}
             <button
               type="button"
               onClick={() => setShowSupervisorEmpList((p) => !p)}
-              className="flex flex-col items-center justify-center text-center px-1 py-0.5 rounded-lg bg-white/80 hover:bg-emerald-100/80 border border-emerald-200 shadow-2xs transition-all cursor-pointer group active:scale-95 select-none"
+              aria-expanded={showSupervisorEmpList}
+              className={`focus-inset min-h-[56px] flex flex-col items-center justify-center text-center px-2 py-2.5 transition-colors cursor-pointer select-none ${
+                showSupervisorEmpList ? 'bg-slate-50' : 'hover:bg-slate-50'
+              }`}
               title={showSupervisorEmpList ? 'Thu gọn danh sách nhân viên' : 'Xem chi tiết tiền thưởng theo từng nhân viên'}
             >
-              <div className="flex items-center gap-0.5 text-[9px] sm:text-[11px] font-bold text-emerald-900 uppercase tracking-wider line-clamp-1 group-hover:text-emerald-950">
-                <span>Chi Tiết NV</span>
+              <div className="flex items-center gap-1 text-[11px] sm:text-xs font-medium text-slate-600 line-clamp-1">
+                <span>Chi tiết NV</span>
                 {showSupervisorEmpList ? (
-                  <ChevronUp className="w-3 h-3 text-emerald-700 shrink-0" />
+                  <ChevronUp className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                 ) : (
-                  <ChevronDown className="w-3 h-3 text-emerald-700 shrink-0" />
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                 )}
               </div>
-              <span className="text-[11px] sm:text-xs font-extrabold text-emerald-700 mt-0.5 whitespace-nowrap flex items-center gap-1">
-                <Users className="w-3 h-3 text-emerald-600 shrink-0" />
+              <span className="text-xs sm:text-sm font-bold text-emerald-700 mt-1 whitespace-nowrap flex items-center gap-1">
+                <Users className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 <span>{showSupervisorEmpList ? 'Thu gọn' : `${employeeSummaryList.length} NV`}</span>
               </span>
             </button>
@@ -1036,15 +1046,24 @@ export default function ThiDuaModule({
 
       {/* 2. PHÂN QUYỀN NHÂN VIÊN: CARD THÔNG TIN TỔNG HỢP TIỀN THƯỞNG CỦA NHÂN VIÊN (ẨN TỔNG QUAN ĐỘI NGŨ) */}
       {isEmployeeView && currentEmpSummary && (
-        <div className="bg-white rounded-xl sm:rounded-2xl border border-emerald-300 shadow-sm p-3.5 sm:p-5 space-y-4">
+        <div className={`relative overflow-hidden bg-white rounded-xl sm:rounded-2xl border p-3.5 sm:p-5 space-y-4 ${
+          isTetTheme ? 'border-[#D9B66F]/65 shadow-[0_2px_12px_rgba(217,182,111,0.1)]' : 'border-emerald-300 shadow-sm'
+        }`}>
+          <TetCardAccent />
           {/* Header Card Nhân Viên */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-slate-100">
+          <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b relative z-10 ${
+            isTetTheme ? 'border-[#F0E3DB]' : 'border-slate-100'
+          }`}>
             <div className="flex items-center gap-2.5">
-              <div className="p-2 sm:p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-600 shrink-0 shadow-2xs">
-                <Trophy className="w-5 h-5 sm:w-6 sm:h-6 text-emerald-600" />
+              <div className={`p-2 sm:p-2.5 border rounded-xl shrink-0 shadow-2xs ${
+                isTetTheme ? 'bg-[#FFF3EC] border-[#D9B66F]/60 text-[#078D68]' : 'bg-emerald-50 border-emerald-200 text-emerald-600'
+              }`}>
+                <Trophy className={`w-5 h-5 sm:w-6 sm:h-6 ${isTetTheme ? 'text-[#078D68]' : 'text-emerald-600'}`} />
               </div>
               <div>
-                <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-emerald-700 block">
+                <span className={`text-[10px] sm:text-xs font-bold uppercase tracking-wider block ${
+                  isTetTheme ? 'text-[#078D68]' : 'text-emerald-700'
+                }`}>
                   Thông Tin Tổng Hợp Tiền Thưởng
                 </span>
                 <h2 className="text-base sm:text-xl font-black text-slate-900 tracking-tight">
@@ -1081,7 +1100,11 @@ export default function ThiDuaModule({
           </div>
 
           {/* Banner Tổng Tiền Thưởng Nổi Bật */}
-          <div className="bg-gradient-to-r from-amber-500 to-amber-600 rounded-xl p-3.5 sm:p-4 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs">
+          <div className={`rounded-xl p-3.5 sm:p-4 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs ${
+            isTetTheme
+              ? 'bg-gradient-to-r from-[#078D68] via-[#0c7a5c] to-[#C69B47] border border-[#D9B66F]/60'
+              : 'bg-gradient-to-r from-amber-500 to-amber-600'
+          }`}>
             <div>
               <span className="text-[11px] font-bold text-amber-100 uppercase tracking-wider block">
                 Tổng Tiền Thưởng Thi Đua Đạt Được
@@ -1231,22 +1254,22 @@ export default function ThiDuaModule({
           </div>
         </div>
         <div className="overflow-visible rounded-xl border border-emerald-400">
-          <table className="w-full text-xs border-collapse table-fixed bg-white">
+          <table className="app-data-table w-full text-xs border-collapse table-fixed bg-white">
             <thead>
-              <tr className="bg-emerald-50/70 text-emerald-950 font-extrabold uppercase text-[11px] tracking-tight leading-tight">
-                <th className="py-2.5 px-1 w-10 text-center text-emerald-950 font-bold border border-emerald-300">STT</th>
-                <th className="py-2.5 px-2 w-44 text-center font-extrabold border border-emerald-300">Tên Nhân Viên</th>
+              <tr className="bg-slate-50 text-slate-700 font-bold text-xs md:text-sm lg:text-[15px] leading-tight border-b border-slate-200">
+                <th className="py-3 px-1 w-10 text-center text-slate-700 font-bold border border-slate-200 bg-slate-50">STT</th>
+                <th className="py-3 px-2 w-44 text-center text-slate-700 font-bold border border-slate-200 bg-slate-50">Tên Nhân Viên</th>
                 {visibleProgramSpecs.map((spec) => (
-                  <th key={spec.id} className="py-2.5 px-1 text-center font-extrabold border border-emerald-300">
+                  <th key={spec.id} className="py-3 px-1 text-center text-slate-700 font-bold border border-slate-200 bg-slate-50">
                     {spec.shortTitle}
                   </th>
                 ))}
-                <th className="py-2.5 px-1 w-28 text-center font-extrabold border border-emerald-300 text-emerald-950">
+                <th className="py-3 px-1 w-28 text-center font-bold border border-slate-200 bg-slate-50 text-slate-700">
                   Tổng Thưởng
                 </th>
               </tr>
             </thead>
-            <tbody className="text-slate-800 font-medium">
+            <tbody className="text-slate-800 font-medium text-[11px] md:text-[13px] lg:text-sm">
               {employeeSummaryList.map((emp, idx) => {
                 const hasTotalBonus = emp.totalBonus > 0;
                 return (
@@ -1294,18 +1317,18 @@ export default function ThiDuaModule({
               })}
             </tbody>
             <tfoot>
-              <tr className="bg-emerald-50/80 text-slate-900 font-black text-xs">
-                <td className="py-2.5 px-1 text-center border border-emerald-300 font-bold">#</td>
-                <td className="py-2.5 px-2 text-left uppercase border border-emerald-300">TỔNG CỘNG</td>
+              <tr className="bg-slate-100 text-slate-900 font-bold text-xs md:text-sm lg:text-[15px] border-t-2 border-slate-300">
+                <td className="py-3 px-1 text-center border border-slate-200 bg-slate-100 font-bold text-slate-900">#</td>
+                <td className="py-3 px-2 text-left border border-slate-200 bg-slate-100 font-bold text-slate-900">Tổng</td>
                 {visibleProgramSpecs.map((spec) => {
                   const progTotal = employeeSummaryList.reduce((acc, curr) => acc + (curr.programRewards[spec.id]?.numAmount || 0), 0);
                   return (
-                    <td key={spec.id} className="py-2.5 px-1 text-center font-black text-slate-900 border border-emerald-300 font-mono">
+                    <td key={spec.id} className="py-3 px-1 text-center font-bold text-slate-900 border border-slate-200 bg-slate-100 font-mono">
                       {progTotal > 0 ? progTotal.toLocaleString('vi-VN') : '-'}
                     </td>
                   );
                 })}
-                <td className="py-2.5 px-1 text-center font-black text-slate-900 border border-emerald-300 font-mono">
+                <td className="py-3 px-1 text-center font-bold text-slate-900 border border-slate-200 bg-slate-100 font-mono">
                   {grandTotalBonus > 0 ? grandTotalBonus.toLocaleString('vi-VN') + ' ₫' : '-'}
                 </td>
               </tr>
@@ -1339,24 +1362,8 @@ export default function ThiDuaModule({
           </div>
         )}
         {visibleProgramSpecs.map((spec) => {
-          // Find matching ThiDuaBlock from sheet data (prioritize matching by programId or exact programName)
-          const blockData = blocks.find((b) => {
-            if (b.programId && b.programId === spec.id) return true;
-            if (b.programName.trim().toLowerCase() === spec.title.trim().toLowerCase()) return true;
-            if (spec.shortTitle && b.programName.trim().toLowerCase() === spec.shortTitle.trim().toLowerCase()) return true;
-            if (spec.id === 'bot_mi_meizan') {
-              return b.programName.toLowerCase().includes('bột mì');
-            }
-            if (spec.title.toLowerCase().includes('hạt nêm') || spec.id.includes('hat_nem')) {
-              return b.programName.toLowerCase().includes('hạt nêm');
-            }
-            if (spec.title.toLowerCase().includes('horeca') || spec.id.includes('horeca')) {
-              return b.programName.toLowerCase().includes('horeca') || b.startCol.toUpperCase() === 'BZ';
-            }
-            if (spec.range && b.range && b.range.toUpperCase() === spec.range.toUpperCase()) return true;
-            if (spec.range && b.startCol && b.startCol.toUpperCase() === spec.range.split(':')[0].replace(/\d+/g, '')) return true;
-            return false;
-          });
+          // Find matching ThiDuaBlock from sheet data using two-pass isolation
+          const blockData = findMatchingThiDuaBlock(blocks, spec);
 
           const colMap = getColMap(spec.id);
           const nameColCode =
@@ -1378,12 +1385,16 @@ export default function ThiDuaModule({
             <div
               key={spec.id}
               ref={(el) => { programRefs.current[spec.id] = el; }}
-              className="bg-white rounded-2xl border border-emerald-400/80 shadow-xs overflow-hidden transition-all"
+              className={`bg-white rounded-2xl border overflow-hidden transition-all ${
+                isTetTheme
+                  ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]'
+                  : 'border-emerald-400/80 shadow-xs'
+              }`}
             >
               {/* CONTEST PROGRAM HEADER: Title + 1-Row Compact Action Strip */}
               <div
                 className={`bg-white px-3 sm:px-4 py-2.5 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 select-none ${
-                  !isCollapsed ? 'border-b border-emerald-200' : ''
+                  !isCollapsed ? (isTetTheme ? 'border-b border-[#F0E3DB]' : 'border-b border-emerald-200') : ''
                 }`}
               >
                 <div
@@ -1398,6 +1409,14 @@ export default function ThiDuaModule({
                   >
                     {spec.title}
                   </h3>
+                  {!isEmployeeView && spec.range && (
+                    <span
+                      data-zalo-hide="true"
+                      className="hidden"
+                    >
+                      {spec.range}
+                    </span>
+                  )}
                   {isCollapsed && (
                     <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
                       Đã thu gọn
@@ -1438,15 +1457,15 @@ export default function ThiDuaModule({
                       type="button"
                       disabled={sharingProgramId === spec.id}
                       onClick={() => handleShareZaloProgram(spec.id, spec.title)}
-                      className="h-8 px-2.5 sm:px-3 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1 transition-all cursor-pointer active:scale-95 disabled:opacity-50 shrink-0 whitespace-nowrap"
+                      className="w-8 h-8 sm:w-9 sm:h-9 bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-xl flex items-center justify-center transition-all cursor-pointer active:scale-95 disabled:opacity-50 shrink-0"
                       title={`Gửi hình ảnh ${spec.title} qua Zalo`}
+                      aria-label={`Gửi hình ảnh ${spec.title} qua Zalo`}
                     >
                       {sharingProgramId === spec.id ? (
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600 shrink-0" />
+                        <RefreshCw className="w-4 h-4 animate-spin text-[#0068FF] shrink-0" />
                       ) : (
-                        <ZaloIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <ZaloIcon className="w-5 h-5 shrink-0" />
                       )}
-                      <span>{sharingProgramId === spec.id ? 'Đang tạo...' : 'Gửi Zalo'}</span>
                     </button>
                   )}
 
@@ -1489,29 +1508,29 @@ export default function ThiDuaModule({
                         ).length;
 
                         return (
-                          <table className="w-full text-xs border-collapse table-fixed bg-white">
+                          <table className="app-data-table min-w-[660px] md:min-w-[980px] xl:min-w-full w-full border-collapse table-fixed bg-white">
                             <thead>
-                              <tr className="bg-white text-emerald-950 font-extrabold uppercase text-[9px] sm:text-[10.5px] md:text-[11px] tracking-tight leading-tight">
+                              <tr className={`font-bold text-[10px] sm:text-xs md:text-sm lg:text-[15px] leading-tight border-b ${
+                                isTetTheme ? 'bg-[#FFF3EC]/85 text-[#202938] border-[#F0E3DB]' : 'bg-slate-50 text-slate-700 border-slate-200'
+                              }`}>
                                 {spec.columns.map((col) => {
                                   const labelNorm = col.label.toLowerCase().replace(/[\s\n]+/g, ' ');
                                   const isNameCol = labelNorm.includes('nhân viên') || col.colCode === 'Mã NV' || (col as any).role === 'employee_name';
                                   const isBonusCol = (col as any).role === 'bonus' || (col as any).format === 'currency' || labelNorm.includes('tiền thưởng') || (labelNorm.includes('thưởng') && !labelNorm.includes('xét') && (col as any).role !== 'evaluation');
-                                  const colWidthStyle = {
-                                    width: isNameCol ? '20%' : `${80 / Math.max(1, nonNameColsCount)}%`,
-                                  };
+                                  const colWidthStyle = isNameCol ? undefined : undefined;
                                   return (
                                     <th
                                       key={col.key}
                                       style={colWidthStyle}
-                                      className={`py-2 px-1 md:py-2.5 md:px-2 align-middle font-extrabold leading-tight border border-emerald-300 bg-emerald-50/70 text-emerald-950 text-center select-none ${
+                                      className={`py-2.5 md:py-3 px-1.5 md:px-2.5 align-middle font-bold leading-tight border border-slate-200 bg-slate-50 text-slate-700 text-center select-none ${
                                         isNameCol
-                                          ? 'min-w-[110px] md:min-w-[180px] text-left px-2 md:px-3'
+                                          ? 'w-[20%] md:w-[23%] min-w-[110px] md:min-w-[225px] text-left px-2 md:px-3'
                                           : isBonusCol
-                                          ? 'min-w-[68px]'
-                                          : 'min-w-[68px]'
+                                          ? 'min-w-[68px] md:min-w-[96px]'
+                                          : 'min-w-[68px] md:min-w-[82px]'
                                       }`}
                                     >
-                                      {col.label.includes('\n') ? (
+                                      {/^(?:%\s*(?:đạt|hoàn thành)|(?:tỷ|tỉ) lệ (?:đạt|hoàn thành)|hoàn thành)$/iu.test(col.label.replace(/\s+/g, ' ').trim()) ? 'Hoàn Thành' : col.label.includes('\n') ? (
                                         col.label.split('\n').map((line, i) => (
                                           <React.Fragment key={i}>
                                             {i > 0 && <br />}
@@ -1548,23 +1567,23 @@ export default function ThiDuaModule({
                                       return (
                                         <td
                                           key={col.key}
-                                          className={`align-middle border border-emerald-200 text-[9.5px] sm:text-[10.5px] md:text-xs ${
+                                          className={`align-middle border border-emerald-200 text-[9px] sm:text-[11px] md:text-[13px] lg:text-sm ${
                                             isChuaDat
-                                              ? 'py-0.5 md:py-2 px-0.5 md:px-2 text-center text-slate-800 font-semibold bg-white'
+                                              ? 'py-0.5 md:py-2.5 px-0.5 md:px-2 text-center text-slate-800 font-semibold bg-white'
                                               : isNameCol
-                                              ? 'py-1.5 md:py-2 text-left px-1.5 md:px-3 font-bold text-slate-900 bg-white truncate whitespace-nowrap'
+                                              ? 'py-1.5 md:py-2.5 text-left px-1.5 md:px-3 font-bold text-slate-900 bg-white truncate whitespace-nowrap'
                                               : isBonusCol
-                                              ? 'py-1.5 md:py-2 text-center px-1 md:px-2 font-bold font-mono text-slate-900 bg-white tracking-tight whitespace-nowrap'
+                                              ? 'py-1.5 md:py-2.5 text-center px-1 md:px-2 font-bold font-mono text-slate-900 bg-white tracking-tight whitespace-nowrap'
                                               : isPercentCol
-                                              ? 'py-1.5 md:py-2 text-center px-1 md:px-2 font-bold text-slate-900 bg-white whitespace-nowrap'
+                                              ? 'py-1.5 md:py-2.5 text-center px-1 md:px-2 font-bold text-slate-900 bg-white whitespace-nowrap'
                                               : isAchieved
-                                              ? 'py-1.5 md:py-2 text-center px-1 md:px-2 font-bold text-emerald-700 bg-emerald-50/50 whitespace-nowrap'
-                                              : 'py-1.5 md:py-2 text-center px-1 md:px-2 text-slate-900 font-semibold bg-white whitespace-nowrap'
+                                              ? 'py-1.5 md:py-2.5 text-center px-1 md:px-2 font-bold text-emerald-700 bg-emerald-50/50 whitespace-nowrap'
+                                              : 'py-1.5 md:py-2.5 text-center px-1 md:px-2 text-slate-900 font-semibold bg-white whitespace-nowrap'
                                           }`}
                                           title={cleanText || '-'}
                                         >
                                           {isChuaDat ? (
-                                            <span className="inline-block max-w-full break-words whitespace-normal sm:whitespace-nowrap leading-[9.5px] sm:leading-normal text-[8px] sm:text-[10.5px] md:text-xs font-semibold">
+                                            <span className="inline-block max-w-full break-words whitespace-normal sm:whitespace-nowrap leading-[9.5px] sm:leading-normal text-[8px] sm:text-[10px] md:text-[13px] lg:text-sm font-semibold">
                                               {cleanText}
                                             </span>
                                           ) : (
@@ -1578,7 +1597,7 @@ export default function ThiDuaModule({
                               })}
                             </tbody>
                             <tfoot>
-                              <tr className="bg-emerald-50/80 text-slate-900 font-extrabold text-[9.5px] sm:text-[10.5px] md:text-xs">
+                              <tr className="bg-slate-100 text-slate-900 font-bold text-[10px] sm:text-xs md:text-sm lg:text-[15px] border-t-2 border-slate-300">
                                 {spec.columns.map((col) => {
                                   const labelNorm = col.label.toLowerCase().replace(/[\s\n]+/g, ' ');
                                   const isNameCol = labelNorm.includes('nhân viên') || col.colCode === 'Mã NV' || (col as any).role === 'employee_name';
@@ -1588,16 +1607,23 @@ export default function ThiDuaModule({
                                   return (
                                     <td
                                       key={col.key}
-                                      className={`py-2 md:py-2.5 align-middle font-black border border-emerald-300 whitespace-nowrap text-[9.5px] sm:text-[10.5px] md:text-xs ${
+                                      className={`py-2.5 md:py-3 align-middle font-bold border border-slate-200 bg-slate-100 text-slate-900 whitespace-nowrap text-[10px] sm:text-xs md:text-sm lg:text-[15px] ${
                                         isNameCol
-                                          ? 'text-left px-1.5 md:px-3 text-slate-900 uppercase font-black truncate'
+                                          ? 'text-left px-1.5 md:px-3 truncate'
                                           : isBonusCol
-                                          ? 'text-center px-1 md:px-2 font-mono text-slate-900 font-black'
-                                          : 'text-center px-1 md:px-2 text-slate-900 font-extrabold'
+                                          ? 'text-center px-1 md:px-2 font-mono'
+                                          : 'text-center px-1 md:px-2'
                                       }`}
                                       title={totalVal}
                                     >
-                                      {totalVal}
+                                      {isNameCol ? (
+                                        <>
+                                          <span className="md:hidden">Tổng</span>
+                                          <span className="hidden md:inline">{totalVal}</span>
+                                        </>
+                                      ) : (
+                                        totalVal
+                                      )}
                                     </td>
                                   );
                                 })}
@@ -1620,16 +1646,7 @@ export default function ThiDuaModule({
         const spec = visibleProgramSpecs.find(s => s.id === meetingProgramId) || PROGRAM_SPECS.find(s => s.id === meetingProgramId);
         if (!spec) return null;
 
-        const blockData = blocks.find((b) => {
-          if (b.programId && b.programId === spec.id) return true;
-          if (b.programName.trim().toLowerCase() === spec.title.trim().toLowerCase()) return true;
-          if (spec.shortTitle && b.programName.trim().toLowerCase() === spec.shortTitle.trim().toLowerCase()) return true;
-          if (spec.id === 'bot_mi_meizan') return b.programName.toLowerCase().includes('bột mì');
-          if (spec.title.toLowerCase().includes('hạt nêm') || spec.id.includes('hat_nem')) return b.programName.toLowerCase().includes('hạt nêm');
-          if (spec.title.toLowerCase().includes('horeca') || spec.id.includes('horeca')) return b.programName.toLowerCase().includes('horeca') || b.startCol.toUpperCase() === 'BZ';
-          if (spec.range && b.range && b.range.toUpperCase() === spec.range.toUpperCase()) return true;
-          return false;
-        });
+        const blockData = findMatchingThiDuaBlock(blocks, spec);
 
         const colMap = getColMap(spec.id);
         const nameColCode = colMap?.nameCol || spec.columns.find((c) => c.label.toLowerCase().includes('nhân viên') || (c as any).role === 'employee_name')?.colCode || spec.columns[0].colCode;
@@ -1717,15 +1734,15 @@ export default function ThiDuaModule({
                   type="button"
                   disabled={sharingProgramId === spec.id}
                   onClick={() => handleShareZaloProgram(spec.id, spec.title)}
-                  className="px-3 py-1.5 sm:py-2 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-xs disabled:opacity-50"
+                  className="w-9 h-9 bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-xl flex items-center justify-center transition-all cursor-pointer active:scale-95 shadow-xs disabled:opacity-50"
                   title="Gửi ảnh bảng thi đua này qua Zalo"
+                  aria-label="Gửi ảnh bảng thi đua này qua Zalo"
                 >
                   {sharingProgramId === spec.id ? (
-                    <RefreshCw className="w-4 h-4 animate-spin text-emerald-600 shrink-0" />
+                    <RefreshCw className="w-4 h-4 animate-spin text-[#0068FF] shrink-0" />
                   ) : (
-                    <ZaloIcon className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <ZaloIcon className="w-5 h-5 shrink-0" />
                   )}
-                  <span>{sharingProgramId === spec.id ? 'Đang tạo...' : 'Gửi Zalo'}</span>
                 </button>
 
                 {/* Close / Minimize Exit Fullscreen Button */}
@@ -1793,12 +1810,14 @@ export default function ThiDuaModule({
                     const otherColPercent = Math.max(7, Number((remainingPercent / Math.max(1, nonNameColsCount)).toFixed(2)));
 
                     return (
-                      <table className="w-full text-xs sm:text-sm border-collapse table-fixed bg-white">
+                      <table className="app-data-table w-full border-collapse table-fixed bg-white">
                         <thead>
-                          <tr className="bg-white text-emerald-950 font-extrabold uppercase text-[10px] sm:text-xs md:text-sm tracking-tight leading-tight">
+                          <tr className={`font-bold text-xs sm:text-sm md:text-base lg:text-lg leading-tight border-b ${
+                            isTetTheme ? 'bg-[#FFF3EC]/85 text-[#202938] border-[#F0E3DB]' : 'bg-slate-50 text-slate-700 border-slate-200'
+                          }`}>
                             <th 
                               style={{ width: `${sttPercent}%`, minWidth: '44px' }}
-                              className="py-3 px-2 text-center border border-emerald-300 bg-emerald-50/70 text-emerald-950 font-extrabold select-none"
+                              className="py-3 px-2 text-center border border-slate-200 bg-slate-50 text-slate-700 font-bold select-none"
                             >
                               STT
                             </th>
@@ -1813,11 +1832,11 @@ export default function ThiDuaModule({
                                 <th
                                   key={col.key}
                                   style={{ width: colWidth, minWidth: minColWidth }}
-                                  className={`py-3 px-2 align-middle font-extrabold leading-tight border border-emerald-300 bg-emerald-50/70 text-emerald-950 text-center select-none ${
+                                  className={`py-3 px-2 align-middle font-bold leading-tight border border-slate-200 bg-slate-50 text-slate-700 text-center select-none ${
                                     isNameCol ? 'text-left px-3' : ''
                                   }`}
                                 >
-                                  {col.label.includes('\n') ? (
+                                  {/^(?:%\s*(?:đạt|hoàn thành)|(?:tỷ|tỉ) lệ (?:đạt|hoàn thành)|hoàn thành)$/iu.test(col.label.replace(/\s+/g, ' ').trim()) ? 'Hoàn Thành' : col.label.includes('\n') ? (
                                     col.label.split('\n').map((line, i) => (
                                       <React.Fragment key={i}>
                                         {i > 0 && <br />}
@@ -1841,7 +1860,7 @@ export default function ThiDuaModule({
                               >
                                 <td 
                                   style={{ width: `${sttPercent}%`, minWidth: '44px' }}
-                                  className="py-3 px-2 text-center border border-emerald-200 bg-white font-semibold text-slate-600 font-mono"
+                                  className="py-3 px-2 text-center border border-emerald-200 bg-white font-semibold text-slate-600 font-mono text-[11px] sm:text-[13px] md:text-[15px] lg:text-base"
                                 >
                                   {idx + 1}
                                 </td>
@@ -1863,7 +1882,7 @@ export default function ThiDuaModule({
                                     <td
                                       key={col.key}
                                       style={{ width: colWidth, minWidth: minColWidth }}
-                                      className={`align-middle border border-emerald-200 text-xs sm:text-sm md:text-base ${
+                                      className={`align-middle border border-emerald-200 text-[11px] sm:text-[13px] md:text-[15px] lg:text-base ${
                                         isNameCol
                                           ? 'py-3 px-3 text-left font-bold text-slate-900 bg-white truncate whitespace-nowrap'
                                           : isBonusCol
@@ -1886,10 +1905,10 @@ export default function ThiDuaModule({
                           })}
                         </tbody>
                         <tfoot>
-                          <tr className="bg-emerald-50/80 text-slate-900 font-extrabold text-xs sm:text-sm md:text-base">
+                          <tr className="bg-slate-100 text-slate-900 font-bold text-xs sm:text-sm md:text-base lg:text-lg border-t-2 border-slate-300">
                             <td 
                               style={{ width: `${sttPercent}%`, minWidth: '44px' }}
-                              className="py-3 px-2 text-center border border-emerald-300 font-bold"
+                              className="py-3 px-2 text-center border border-slate-200 bg-slate-100 text-slate-900 font-bold"
                             >
                               #
                             </td>
@@ -1905,12 +1924,12 @@ export default function ThiDuaModule({
                                 <td
                                   key={col.key}
                                   style={{ width: colWidth, minWidth: minColWidth }}
-                                  className={`py-3 align-middle font-black border border-emerald-300 whitespace-nowrap ${
+                                  className={`py-3 align-middle font-bold border border-slate-200 bg-slate-100 text-slate-900 whitespace-nowrap ${
                                     isNameCol
-                                      ? 'text-left px-3 text-slate-900 uppercase font-black truncate'
+                                      ? 'text-left px-3 truncate'
                                       : isBonusCol
-                                      ? 'text-center px-2 font-mono text-slate-900 font-black'
-                                      : 'text-center px-2 text-slate-900 font-extrabold'
+                                      ? 'text-center px-2 font-mono'
+                                      : 'text-center px-2'
                                   }`}
                                 >
                                   {totalVal}
@@ -1959,12 +1978,15 @@ export default function ThiDuaModule({
         rawSheetRows={rawSheetRows}
         currentUserName={currentUserName || 'Giám Sát Thị Trường'}
         onSaved={(savedProg) => {
-          const updatedProgs = customPrograms.some((p) => p.id === savedProg.id)
-            ? customPrograms.map((p) => (p.id === savedProg.id ? savedProg : p))
-            : [...customPrograms, savedProg];
+          const baseList = customProgramsRef.current || customPrograms;
+          const updatedProgs = baseList.some((p) => p.id === savedProg.id)
+            ? baseList.map((p) => (p.id === savedProg.id ? savedProg : p))
+            : [...baseList, savedProg];
+          customProgramsRef.current = updatedProgs;
           setCustomPrograms(updatedProgs);
-          if (rawSheetRows.length > 0) {
-            const updatedBlocks = parseThiDuaBlocks(rawSheetRows, sheetId, updatedProgs);
+          const rows = rawSheetRowsRef.current && rawSheetRowsRef.current.length > 0 ? rawSheetRowsRef.current : rawSheetRows;
+          if (rows.length > 0) {
+            const updatedBlocks = parseThiDuaBlocks(rows, sheetId, updatedProgs);
             setBlocks(updatedBlocks);
           } else {
             fetchThiDuaSheetData(sheetId, true, updatedProgs).then((res) => {

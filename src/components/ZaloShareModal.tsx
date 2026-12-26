@@ -15,6 +15,7 @@ import { ALLOWED_EMPLOYEES_UP_TO_TUAN } from '../utils/sheetParser';
 import { ZaloIcon } from './ZaloShareImageModal';
 import MonthlyReportCard from './MonthlyReportCard';
 import { useDialogFocus } from '../utils/useDialogFocus';
+import { getAttendanceCycleOptions, isValidIsoDateRange } from '../utils/cycleHelper';
 
 interface ZaloShareModalProps {
   isOpen: boolean;
@@ -38,6 +39,8 @@ interface ZaloShareModalProps {
   tuNhienRecords?: any[];
   meizanRecords?: any[];
   attendanceSelectedCycle?: string;
+  cycleStartDate?: string;
+  cycleEndDate?: string;
 }
 
 export default function ZaloShareModal({
@@ -59,7 +62,9 @@ export default function ZaloShareModal({
   trungBayListData = [],
   tuNhienRecords = [],
   meizanRecords = [],
-  attendanceSelectedCycle
+  attendanceSelectedCycle,
+  cycleStartDate,
+  cycleEndDate
 }: ZaloShareModalProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -83,36 +88,49 @@ export default function ZaloShareModal({
     }
   }, [selectedEmployeeName, isEmployeeView, currentUser]);
 
-  const now = new Date();
-  const currentActiveMonth = now.getDate() >= 21 ? (now.getMonth() === 11 ? 0 : now.getMonth() + 1) : now.getMonth();
-  const currentActiveYear = now.getDate() >= 21 && now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear();
-  const defaultAttendanceCycle = `${currentActiveYear}-${currentActiveMonth}`;
+  const effectiveConfigStart = useMemo(
+    () => (isValidIsoDateRange(cycleStartDate, cycleEndDate) ? cycleStartDate : (isValidIsoDateRange(startDate, endDate) ? startDate : undefined)),
+    [cycleStartDate, cycleEndDate, startDate, endDate]
+  );
+  const effectiveConfigEnd = useMemo(
+    () => (isValidIsoDateRange(cycleStartDate, cycleEndDate) ? cycleEndDate : (isValidIsoDateRange(startDate, endDate) ? endDate : undefined)),
+    [cycleStartDate, cycleEndDate, startDate, endDate]
+  );
 
-  // 2 cycles matching AttendanceSystem: current active cycle and 1 immediately preceding cycle
-  const cycleOptions = useMemo(() => {
-    return Array.from({ length: 2 }).map((_, idx) => {
-      const d = new Date();
-      d.setDate(20);
-      d.setFullYear(currentActiveYear);
-      d.setMonth(currentActiveMonth - idx);
-      const m = d.getMonth();
-      const y = d.getFullYear();
-      const label = `Chu kỳ ${(m + 1) < 10 ? '0' + (m + 1) : (m + 1)}/${y}`;
-      const value = `${y}-${m}`;
-      return { label, value, month: m, year: y };
-    });
-  }, [currentActiveYear, currentActiveMonth]);
+  // 2 cycles matching AttendanceSystem: current configured cycle and 1 immediately preceding cycle
+  const cycleOptions = useMemo(
+    () => getAttendanceCycleOptions(effectiveConfigStart, effectiveConfigEnd),
+    [effectiveConfigStart, effectiveConfigEnd]
+  );
+  const currentActiveYear = cycleOptions[0].year;
+  const currentActiveMonth = cycleOptions[0].month;
+  const defaultAttendanceCycle = cycleOptions[0].value;
 
   // Attendance cycle filter state mapped with AttendanceSystem
   const [selectedCycle, setSelectedCycle] = useState<string>(
     attendanceSelectedCycle || defaultAttendanceCycle
   );
 
+  const prevDefaultCycleRef = useRef<string>(defaultAttendanceCycle);
+
   useEffect(() => {
-    if (attendanceSelectedCycle) {
+    if (attendanceSelectedCycle && cycleOptions.some(opt => opt.value === attendanceSelectedCycle)) {
       setSelectedCycle(attendanceSelectedCycle);
     }
-  }, [attendanceSelectedCycle]);
+  }, [attendanceSelectedCycle, cycleOptions]);
+
+  useEffect(() => {
+    const prevDefault = prevDefaultCycleRef.current;
+    const isValid = cycleOptions.some(opt => opt.value === selectedCycle);
+    if (defaultAttendanceCycle !== prevDefault) {
+      if (selectedCycle === prevDefault || !isValid) {
+        setSelectedCycle(defaultAttendanceCycle);
+      }
+      prevDefaultCycleRef.current = defaultAttendanceCycle;
+    } else if (!selectedCycle || !isValid) {
+      setSelectedCycle(defaultAttendanceCycle);
+    }
+  }, [cycleOptions, defaultAttendanceCycle, selectedCycle]);
 
   // Measure container width for dynamic proportional scaling
   useEffect(() => {
@@ -293,8 +311,8 @@ export default function ZaloShareModal({
               <ZaloIcon className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="text-base font-black uppercase tracking-wider">GỬI BÁO CÁO THÁNG QUA ZALO</h3>
-              <p className="text-xs text-blue-100 font-medium">Báo cáo tổng hợp số liệu chấm công, doanh số, số bán & kích hoạt sẵn sàng gửi Zalo</p>
+              <h3 className="text-base font-black uppercase tracking-wider">Gửi Báo Cáo Tháng Qua Zalo</h3>
+              
             </div>
           </div>
           <button 
@@ -429,6 +447,8 @@ export default function ZaloShareModal({
                 tuNhienRecords={tuNhienRecords}
                 meizanRecords={meizanRecords}
                 attendanceSelectedCycle={selectedCycle}
+                cycleStartDate={effectiveConfigStart}
+                cycleEndDate={effectiveConfigEnd}
               />
             </div>
           </div>

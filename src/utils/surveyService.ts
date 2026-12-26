@@ -9,6 +9,8 @@ import {
   limit,
   handleFirestoreError,
   OperationType,
+  isFirestoreQuotaExhausted,
+  isFirestoreQuotaExceededError,
 } from '../firebase';
 import { fetchWithFallbacks } from './sheetParser';
 import { CustomerSurveyRecord, GiftSurveyStatus, SurveyConfig } from '../types';
@@ -368,27 +370,65 @@ export async function fetchKhaoSatSheetRecords(sheetId: string): Promise<Custome
   }
 }
 
+const SURVEY_CONFIG_CACHE_KEY = 'gs_survey_config_cache';
+const SURVEY_RECORDS_CACHE_KEY = 'gs_customer_surveys_cache';
+
+const surveyConfigSubscribers = new Set<(config: SurveyConfig | null) => void>();
+let surveyConfigUnsub: (() => void) | null = null;
+let cachedSurveyConfig: SurveyConfig | null = null;
+
 export function subscribeSurveyConfig(callback: (config: SurveyConfig | null) => void) {
-  const path = 'app_settings/survey_config';
-  return onSnapshot(
-    doc(db, 'app_settings', 'survey_config'),
-    (snapshot) => {
-      if (snapshot.exists()) {
-        const data = snapshot.data() as SurveyConfig;
-        callback({
-          appsScriptUrl: data.appsScriptUrl || '',
-          driveFolderName: data.driveFolderName || 'Anh_Khao_Sat_KH',
-          updatedBy: data.updatedBy || '',
-          updatedAt: data.updatedAt || '',
+  surveyConfigSubscribers.add(callback);
+  if (!cachedSurveyConfig && typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(SURVEY_CONFIG_CACHE_KEY);
+      if (raw) cachedSurveyConfig = JSON.parse(raw);
+    } catch {}
+  }
+  if (cachedSurveyConfig) {
+    callback(cachedSurveyConfig);
+  }
+
+  if (!surveyConfigUnsub && !isFirestoreQuotaExhausted()) {
+    const path = 'app_settings/survey_config';
+    surveyConfigUnsub = onSnapshot(
+      doc(db, 'app_settings', 'survey_config'),
+      (snapshot) => {
+        const nextCfg: SurveyConfig = snapshot.exists()
+          ? {
+              appsScriptUrl: (snapshot.data() as SurveyConfig).appsScriptUrl || '',
+              driveFolderName: (snapshot.data() as SurveyConfig).driveFolderName || 'Anh_Khao_Sat_KH',
+              updatedBy: (snapshot.data() as SurveyConfig).updatedBy || '',
+              updatedAt: (snapshot.data() as SurveyConfig).updatedAt || '',
+            }
+          : { appsScriptUrl: '', driveFolderName: 'Anh_Khao_Sat_KH' };
+        cachedSurveyConfig = nextCfg;
+        try {
+          localStorage.setItem(SURVEY_CONFIG_CACHE_KEY, JSON.stringify(nextCfg));
+        } catch {}
+        surveyConfigSubscribers.forEach((cb) => {
+          try {
+            cb(nextCfg);
+          } catch {}
         });
-      } else {
-        callback({ appsScriptUrl: '', driveFolderName: 'Anh_Khao_Sat_KH' });
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.GET, path);
+        if (isFirestoreQuotaExceededError(err) && surveyConfigUnsub) {
+          surveyConfigUnsub();
+          surveyConfigUnsub = null;
+        }
       }
-    },
-    (err) => {
-      handleFirestoreError(err, OperationType.GET, path);
+    );
+  }
+
+  return () => {
+    surveyConfigSubscribers.delete(callback);
+    if (surveyConfigSubscribers.size === 0 && surveyConfigUnsub) {
+      surveyConfigUnsub();
+      surveyConfigUnsub = null;
     }
-  );
+  };
 }
 
 export async function saveSurveyConfig(config: SurveyConfig) {
@@ -409,27 +449,64 @@ export async function saveSurveyConfig(config: SurveyConfig) {
   }
 }
 
+const customerSurveySubscribers = new Set<(records: CustomerSurveyRecord[]) => void>();
+let customerSurveyUnsub: (() => void) | null = null;
+let cachedCustomerSurveys: CustomerSurveyRecord[] | null = null;
+
 export function subscribeCustomerSurveys(callback: (records: CustomerSurveyRecord[]) => void) {
-  const path = 'customer_surveys';
-  const q = query(collection(db, 'customer_surveys'), orderBy('submittedAt', 'desc'), limit(1500));
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const list: CustomerSurveyRecord[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as CustomerSurveyRecord;
-        list.push({
-          ...data,
-          id: docSnap.id,
-          source: 'firestore',
+  customerSurveySubscribers.add(callback);
+  if (cachedCustomerSurveys === null && typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(SURVEY_RECORDS_CACHE_KEY);
+      if (raw) cachedCustomerSurveys = JSON.parse(raw);
+    } catch {}
+  }
+  if (cachedCustomerSurveys && cachedCustomerSurveys.length > 0) {
+    callback(cachedCustomerSurveys);
+  }
+
+  if (!customerSurveyUnsub && !isFirestoreQuotaExhausted()) {
+    const path = 'customer_surveys';
+    const q = query(collection(db, 'customer_surveys'), orderBy('submittedAt', 'desc'), limit(300));
+    customerSurveyUnsub = onSnapshot(
+      q,
+      (snapshot) => {
+        const list: CustomerSurveyRecord[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as CustomerSurveyRecord;
+          list.push({
+            ...data,
+            id: docSnap.id,
+            source: 'firestore',
+          });
         });
-      });
-      callback(list);
-    },
-    (err) => {
-      handleFirestoreError(err, OperationType.LIST, path);
+        cachedCustomerSurveys = list;
+        try {
+          localStorage.setItem(SURVEY_RECORDS_CACHE_KEY, JSON.stringify(list));
+        } catch {}
+        customerSurveySubscribers.forEach((cb) => {
+          try {
+            cb(list);
+          } catch {}
+        });
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, path);
+        if (isFirestoreQuotaExceededError(err) && customerSurveyUnsub) {
+          customerSurveyUnsub();
+          customerSurveyUnsub = null;
+        }
+      }
+    );
+  }
+
+  return () => {
+    customerSurveySubscribers.delete(callback);
+    if (customerSurveySubscribers.size === 0 && customerSurveyUnsub) {
+      customerSurveyUnsub();
+      customerSurveyUnsub = null;
     }
-  );
+  };
 }
 
 function sanitizeSurveyId(rawId: string): string {

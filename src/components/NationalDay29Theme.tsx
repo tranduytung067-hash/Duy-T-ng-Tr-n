@@ -30,7 +30,7 @@ export const NationalDay29HeaderBanner: React.FC<{ enabled: boolean }> = ({ enab
             </svg>
           </div>
           <span className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-amber-300">
-            QUỐC KHÁNH VIỆT NAM
+            Quốc Khánh Việt Nam
           </span>
         </div>
 
@@ -39,7 +39,7 @@ export const NationalDay29HeaderBanner: React.FC<{ enabled: boolean }> = ({ enab
           <div className="flex items-center justify-center gap-1 sm:gap-1.5 text-[8.5px] min-[360px]:text-[9.5px] min-[400px]:text-[10.5px] sm:text-sm md:text-base font-black uppercase tracking-tight sm:tracking-wide text-white drop-shadow-md leading-snug w-full">
             <Star className="w-2.5 h-2.5 min-[360px]:w-3 min-[360px]:h-3 sm:w-4 sm:h-4 text-amber-300 fill-amber-300 animate-spin-slow shrink-0" />
             <span className="bg-gradient-to-r from-amber-200 via-yellow-300 to-amber-100 bg-clip-text text-transparent whitespace-nowrap">
-              CHÀO MỪNG 81 NĂM QUỐC KHÁNH NƯỚC CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
+              Chào Mừng 81 Năm Quốc Khánh Nước Cộng Hòa Xã Hội Chủ Nghĩa Việt Nam
             </span>
             <Star className="w-2.5 h-2.5 min-[360px]:w-3 min-[360px]:h-3 sm:w-4 sm:h-4 text-amber-300 fill-amber-300 animate-spin-slow shrink-0" />
           </div>
@@ -71,7 +71,7 @@ export const NationalDay29HeaderBanner: React.FC<{ enabled: boolean }> = ({ enab
             </svg>
           </div>
           <span className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-amber-300">
-            TỰ HÀO VIỆT NAM
+            Tự Hào Việt Nam
           </span>
         </div>
 

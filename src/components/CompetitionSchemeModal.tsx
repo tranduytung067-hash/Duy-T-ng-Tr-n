@@ -105,14 +105,36 @@ export default function CompetitionSchemeModal({
   const [auditLogs, setAuditLogs] = useState<CompetitionProgramLog[]>([]);
 
   useEffect(() => {
+    if (!isOpen) return;
+    setIsEditing(false);
+    setEditFormData(null);
+    setSaveSuccessMsg(null);
+    setConfirmingReset(false);
+    setActiveTab('programs');
+
     if (initialSelectedProgramId) {
+      const targetProg = programs.find((p) => p.id === initialSelectedProgramId);
       setSelectedProgramId(initialSelectedProgramId);
-    } else if (!isSupervisor && displayPrograms.length > 0) {
+      if (targetProg && isProgramArchivedStrict(targetProg)) {
+        setShowArchived(true);
+      }
+    } else if (activeAndPausedPrograms.length > 0) {
       if (!displayPrograms.some((p) => p.id === selectedProgramId)) {
+        setSelectedProgramId(activeAndPausedPrograms[0].id);
+      }
+    } else if (displayPrograms.length > 0 && !displayPrograms.some((p) => p.id === selectedProgramId)) {
+      setSelectedProgramId(displayPrograms[0].id);
+    }
+  }, [isOpen, initialSelectedProgramId]);
+
+  useEffect(() => {
+    if (!isOpen || displayPrograms.length === 0) return;
+    if (!displayPrograms.some((p) => p.id === selectedProgramId)) {
+      if (!initialSelectedProgramId || !programs.some((p) => p.id === initialSelectedProgramId)) {
         setSelectedProgramId(displayPrograms[0].id);
       }
     }
-  }, [initialSelectedProgramId, displayPrograms, isSupervisor]);
+  }, [isOpen, displayPrograms, selectedProgramId, initialSelectedProgramId, programs]);
 
   // Subscribe to audit logs if supervisor
   useEffect(() => {
@@ -124,10 +146,15 @@ export default function CompetitionSchemeModal({
     }
   }, [isSupervisor, isOpen]);
 
-  const currentProgram = displayPrograms.find((p) => p.id === selectedProgramId) || displayPrograms[0];
+  const currentProgram =
+    displayPrograms.find((p) => p.id === selectedProgramId) ||
+    programs.find((p) => p.id === selectedProgramId) ||
+    activeAndPausedPrograms[0] ||
+    displayPrograms[0];
 
   // Start editing handler
   const handleStartEdit = (program: CompetitionProgramConfig) => {
+    setSelectedProgramId(program.id);
     setEditFormData(JSON.parse(JSON.stringify(program)));
     setIsEditing(true);
     setSaveSuccessMsg(null);
@@ -142,18 +169,30 @@ export default function CompetitionSchemeModal({
   // Save changes handler
   const handleSaveProgram = async () => {
     if (!editFormData) return;
+    const trimmedTitle = (editFormData.title || '').trim();
+    if (!trimmedTitle) {
+      notify.error('Vui lòng nhập tên đầy đủ chương trình.');
+      return;
+    }
+    const cleanProgram: CompetitionProgramConfig = {
+      ...editFormData,
+      title: trimmedTitle,
+      shortTitle: (editFormData.shortTitle || trimmedTitle).trim()
+    };
+
     setIsSaving(true);
     try {
       if (onUpdateProgram) {
-        onUpdateProgram(editFormData);
+        onUpdateProgram(cleanProgram);
       }
       await saveCompetitionProgram(
-        editFormData,
+        cleanProgram,
         currentUserName || 'Giám Sát',
-        `Cập nhật cơ cấu chương trình: ${editFormData.title} (${editFormData.time})`
+        `Cập nhật cơ cấu chương trình: ${cleanProgram.title} (${cleanProgram.time})`
       );
       setSaveSuccessMsg('Đã lưu và đồng bộ cấu hình thành công đến toàn bộ hệ thống!');
       setIsEditing(false);
+      setEditFormData(null);
       setTimeout(() => setSaveSuccessMsg(null), 4000);
     } catch (err) {
       console.error('Lỗi lưu chương trình thi đua:', err);
@@ -245,34 +284,34 @@ export default function CompetitionSchemeModal({
         role="dialog"
         aria-modal="true"
         aria-label="Cơ cấu các chương trình thi đua"
-        className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 outline-none"
+        className="bg-white rounded-xl shadow-2xl border border-slate-200 w-[96vw] max-w-6xl max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="bg-gradient-to-r from-emerald-800 via-emerald-700 to-teal-800 px-4 sm:px-6 py-4 text-white flex items-center justify-between shrink-0 shadow-md">
+        <div className="bg-emerald-800 px-4 sm:px-6 py-4 text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/15 backdrop-blur-md flex items-center justify-center text-amber-300 border border-white/20 shrink-0 shadow-inner">
+            <div className="w-10 h-10 rounded-lg bg-white/10 flex items-center justify-center text-white shrink-0">
               <Trophy className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-sm sm:text-base font-black uppercase tracking-wider text-white">
+                <h3 className="text-lg sm:text-xl font-semibold text-white">
                   {isSupervisor
                     ? 'Cơ Cấu Các Chương Trình Thi Đua'
                     : `Cơ Cấu: ${currentProgram?.title || 'Chương Trình Thi Đua'}`}
                 </h3>
                 {isSupervisor ? (
-                  <span className="bg-amber-400/90 text-amber-950 text-[10px] font-black px-2 py-0.5 rounded-full border border-amber-300/50 flex items-center gap-1 shadow-2xs">
+                  <span className="hidden">
                     <Shield className="w-3 h-3" />
                     <span>Quyền Giám Sát</span>
                   </span>
                 ) : (
-                  <span className="bg-white/20 text-white text-[10px] font-bold px-2 py-0.5 rounded-full border border-white/30">
+                  <span className="hidden">
                     Cơ Cấu Chi Tiết
                   </span>
                 )}
               </div>
-              <p className="text-[11px] sm:text-xs text-emerald-100 font-medium">
+              <p className="hidden">
                 {isSupervisor
                   ? 'Cấu hình tập trung thời gian, điều kiện & mức thưởng thi đua - Tự động đồng bộ toàn hệ thống'
                   : 'Chi tiết thể lệ, thời gian áp dụng và mức thưởng chương trình thi đua đang chọn'}
@@ -292,7 +331,7 @@ export default function CompetitionSchemeModal({
 
         {/* Tab Navigation for Supervisor */}
         {isSupervisor && (
-          <div className="bg-slate-50 border-b border-slate-200 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-2 shrink-0">
+          <div className="bg-white border-b border-slate-200 px-3 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -300,14 +339,14 @@ export default function CompetitionSchemeModal({
                   setActiveTab('programs');
                   setIsEditing(false);
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
+                className={`min-h-[40px] w-full sm:w-auto flex-1 sm:flex-none justify-center px-2 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors flex items-center gap-1.5 sm:gap-2 cursor-pointer ${
                   activeTab === 'programs'
-                    ? 'bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-500'
+                    ? 'bg-emerald-700 text-white'
                     : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
                 }`}
               >
                 <Layers className="w-3.5 h-3.5" />
-                <span>Cơ Cấu Thi Đua ({programs.length})</span>
+                <span><span className="sm:hidden">Cơ Cấu ({programs.length})</span><span className="hidden sm:inline">Cơ Cấu Thi Đua ({programs.length})</span></span>
               </button>
 
               <button
@@ -316,38 +355,38 @@ export default function CompetitionSchemeModal({
                   setActiveTab('audit');
                   setIsEditing(false);
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
+                className={`min-h-[40px] w-full sm:w-auto flex-1 sm:flex-none justify-center px-2 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors flex items-center gap-1.5 sm:gap-2 cursor-pointer ${
                   activeTab === 'audit'
-                    ? 'bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-500'
+                    ? 'bg-emerald-700 text-white'
                     : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
                 }`}
               >
                 <History className="w-3.5 h-3.5" />
-                <span>Lịch Sử Cập Nhật ({auditLogs.length})</span>
+                <span><span className="sm:hidden">Lịch Sử ({auditLogs.length})</span><span className="hidden sm:inline">Lịch Sử Cập Nhật ({auditLogs.length})</span></span>
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
               {canCreateDynamic && onOpenDynamicBuilder && (
                 <button
                   type="button"
                   onClick={() => onOpenDynamicBuilder()}
-                  className="px-2.5 py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer shadow-2xs active:scale-95 shrink-0"
+                  className="min-h-[40px] w-full sm:w-auto px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   title="Tạo chương trình thi đua mới với cấu trúc động"
                 >
-                  <Plus className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>+ Tạo CT Mới</span>
+                  <Plus className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Tạo CT Mới</span>
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={handleResetDefaults}
-                className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer shadow-2xs active:scale-95 shrink-0"
+                className="min-h-[40px] w-full sm:w-auto px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 title="Khôi phục tất cả về cấu hình gốc"
               >
-                <RotateCcw className="w-3 h-3 text-amber-700" />
-                <span className="hidden sm:inline">Khôi Phục Mặc Định</span>
+                <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+                <span>Khôi Phục</span>
               </button>
             </div>
           </div>
@@ -368,21 +407,19 @@ export default function CompetitionSchemeModal({
             <div className="p-4 sm:p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h4 className="text-xs sm:text-sm font-black uppercase text-slate-900 tracking-tight flex items-center gap-2">
+                  <h4 className="text-xs sm:text-sm font-semibold  text-slate-900 tracking-tight flex items-center gap-2">
                     <History className="w-4 h-4 text-emerald-600" />
                     <span>Nhật Ký Thay Đổi Cấu Hình Thi Đua</span>
                   </h4>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Ghi nhận tự động mọi chỉnh sửa về thời gian, điều kiện và mức thưởng
-                  </p>
+                  
                 </div>
-                <span className="text-xs font-bold text-slate-500 bg-white px-2.5 py-1 rounded-lg border border-slate-200 shadow-2xs">
+                <span className="text-xs font-bold text-slate-500 bg-white px-2.5 py-1 rounded-lg border border-slate-200 ">
                   {auditLogs.length} sự kiện
                 </span>
               </div>
 
               {auditLogs.length === 0 ? (
-                <div className="p-8 text-center bg-white rounded-xl border border-slate-200 space-y-2">
+                <div className="p-8 text-center bg-white rounded-lg border border-slate-200 space-y-2">
                   <Info className="w-8 h-8 text-slate-400 mx-auto" />
                   <p className="text-xs text-slate-500 font-medium">
                     Chưa có thay đổi nào được ghi nhận gần đây.
@@ -404,34 +441,34 @@ export default function CompetitionSchemeModal({
                     return (
                       <div
                         key={log.id}
-                        className="p-3.5 rounded-xl bg-white border border-slate-200 hover:border-emerald-300 transition-all shadow-2xs space-y-1.5"
+                        className="p-3.5 rounded-lg bg-white border border-slate-200 hover:border-emerald-300 transition-colors  space-y-1.5"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
                           <div className="flex items-center gap-2">
                             <span
-                              className={`px-2 py-0.5 text-[10px] font-black rounded-md ${
+                              className={`px-2 py-0.5 text-[10px] font-semibold rounded-md ${
                                 log.action === 'reset_defaults'
-                                  ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                  ? 'bg-slate-100 text-slate-700 border border-slate-200'
                                   : log.action === 'toggle_status'
-                                  ? 'bg-sky-100 text-sky-900 border border-sky-300'
+                                  ? 'bg-slate-100 text-slate-700 border border-slate-200'
                                   : log.action === 'archive'
-                                  ? 'bg-slate-200 text-slate-800 border border-slate-300'
+                                  ? 'bg-slate-100 text-slate-700 border border-slate-200'
                                   : log.action === 'unarchive'
-                                  ? 'bg-indigo-100 text-indigo-900 border border-indigo-300'
-                                  : 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                                  ? 'bg-slate-100 text-slate-700 border border-slate-200'
+                                  : 'bg-slate-100 text-slate-700 border border-slate-200'
                               }`}
                             >
                               {log.action === 'reset_defaults'
-                                ? 'KHÔI PHỤC GỐC'
+                                ? 'Khôi phục mặc định'
                                 : log.action === 'toggle_status'
-                                ? 'ĐỔI TRẠNG THÁI'
+                                ? 'Đổi trạng thái'
                                 : log.action === 'archive'
-                                ? 'LƯU TRỮ NGỪNG'
+                                ? 'Lưu trữ chương trình'
                                 : log.action === 'unarchive'
-                                ? 'KHÔI PHỤC LƯU TRỮ'
-                                : 'CẬP NHẬT CƠ CẤU'}
+                                ? 'Khôi phục chương trình'
+                                : 'Cập nhật cơ cấu'}
                             </span>
-                            <span className="text-xs font-black text-slate-800">
+                            <span className="text-xs font-semibold text-slate-800">
                               {log.programTitle}
                             </span>
                           </div>
@@ -467,17 +504,17 @@ export default function CompetitionSchemeModal({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-slate-200">
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h4 className="text-base sm:text-lg font-black text-slate-900">
+                        <h4 className="text-base sm:text-lg font-semibold text-slate-900">
                           {currentProgram.title}
                         </h4>
                         <span
-                          className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
+                          className={`text-xs font-medium ${
                             currentProgram.isActive !== false
-                              ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                              : 'bg-rose-100 text-rose-800 border-rose-300'
+                              ? 'text-emerald-700'
+                               : 'text-slate-500'
                           }`}
                         >
-                          {currentProgram.isActive !== false ? '● Đang Áp Dụng' : '○ Đang Tạm Dừng'}
+                          {currentProgram.isActive !== false ? 'Đang Áp Dụng' : 'Đang Tạm Dừng'}
                         </span>
                       </div>
 
@@ -491,17 +528,17 @@ export default function CompetitionSchemeModal({
                   {/* Section 1: Conditions */}
                   {currentProgram.conditions && currentProgram.conditions.length > 0 && (
                     <div className="space-y-2.5">
-                      <h5 className="text-xs font-extrabold uppercase text-emerald-900 tracking-wider flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      <h5 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-slate-400" />
                         <span>Điều Kiện Tham Gia / Đạt Thưởng</span>
                       </h5>
                       <div className="space-y-2">
                         {currentProgram.conditions.map((cond, idx) => (
                           <div
                             key={idx}
-                            className="flex items-start gap-2.5 p-3 rounded-xl bg-white border border-slate-200/80 text-xs sm:text-sm text-slate-800 font-medium shadow-2xs"
+                            className="flex items-start gap-2.5 py-2.5 text-sm text-slate-700 border-b border-slate-200 last:border-b-0"
                           >
-                            <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0 mt-2" />
                             <span className="leading-relaxed">{cond}</span>
                           </div>
                         ))}
@@ -512,34 +549,34 @@ export default function CompetitionSchemeModal({
                   {/* Section 2: Reward Tiers */}
                   {currentProgram.tiers && currentProgram.tiers.length > 0 && (
                     <div className="space-y-2.5">
-                      <h5 className="text-xs font-extrabold uppercase text-amber-900 tracking-wider flex items-center gap-1.5">
-                        <Award className="w-4 h-4 text-amber-600" />
+                      <h5 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
+                        <Award className="w-4 h-4 text-slate-400" />
                         <span>Cơ Cấu Mức Thưởng Chi Tiết</span>
                       </h5>
                       <div className="space-y-2.5">
                         {currentProgram.tiers.map((tier, idx) => (
                           <div
                             key={idx}
-                            className="p-3 sm:p-3.5 rounded-xl bg-gradient-to-br from-amber-50/60 via-white to-emerald-50/40 border border-amber-200 hover:border-amber-300 transition-all shadow-2xs space-y-2.5 overflow-hidden"
+                            className="py-3 border-b border-slate-200 last:border-b-0 space-y-2.5"
                           >
                             {/* Dòng 1: Điều kiện / Mức đạt */}
                             <div className="flex items-start gap-2.5">
-                              <span className="w-6 h-6 rounded-md bg-amber-500 text-white font-black text-xs flex items-center justify-center shrink-0 shadow-2xs mt-0.5">
+                              <span className="w-5 h-5 text-slate-500 font-medium text-xs flex items-center justify-center shrink-0 mt-0.5">
                                 {idx + 1}
                               </span>
-                              <span className="text-xs sm:text-sm font-bold text-slate-900 break-words leading-snug flex-1">
+                              <span className="text-sm font-medium text-slate-900 break-words leading-snug flex-1">
                                 {tier.condition}
                               </span>
                             </div>
 
                             {/* Dòng 2: Phần thưởng xếp ở dòng phía dưới, không bị tràn khỏi ô */}
-                            <div className="pl-8">
-                              <div className="inline-flex flex-wrap items-center gap-1.5 px-3 py-1.5 bg-emerald-700 text-white rounded-lg font-black text-xs shadow-2xs max-w-full break-words">
-                                <Gift className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                                <span className="text-[11px] font-bold text-emerald-200 uppercase tracking-wider shrink-0">
+                            <div className="pl-7">
+                              <div className="inline-flex flex-wrap items-baseline gap-1.5 max-w-full break-words">
+                                
+                                <span className="text-xs text-slate-500 font-medium shrink-0">
                                   Mức Thưởng:
                                 </span>
-                                <span className="text-white break-words text-xs sm:text-sm font-black">
+                                <span className="text-sm font-semibold text-emerald-800 break-words">
                                   {tier.reward}
                                 </span>
                               </div>
@@ -553,7 +590,7 @@ export default function CompetitionSchemeModal({
                   {/* Section 3: Details & Regulations */}
                   {currentProgram.details && currentProgram.details.length > 0 && (
                     <div className="space-y-2.5">
-                      <h5 className="text-xs font-extrabold uppercase text-slate-700 tracking-wider flex items-center gap-1.5">
+                      <h5 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
                         <FileText className="w-4 h-4 text-slate-500" />
                         <span>Quy Định & Nội Dung Chi Tiết</span>
                       </h5>
@@ -561,9 +598,9 @@ export default function CompetitionSchemeModal({
                         {currentProgram.details.map((detail, idx) => (
                           <div
                             key={idx}
-                            className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/70 text-xs sm:text-sm text-slate-700"
+                            className="flex items-start gap-2.5 py-2.5 text-sm text-slate-700 border-b border-slate-200 last:border-b-0"
                           >
-                            <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0 mt-2" />
                             <span className="leading-relaxed font-medium">{detail}</span>
                           </div>
                         ))}
@@ -591,9 +628,9 @@ export default function CompetitionSchemeModal({
             /* TAB 1 FOR SUPERVISOR: PROGRAMS LIST SIDEBAR & EDITING VIEW */
             <div className="grid grid-cols-1 md:grid-cols-12 min-h-full">
               {/* Left Sidebar: Programs List */}
-              <div className="md:col-span-4 bg-white border-r border-slate-200 p-3 sm:p-4 space-y-2 divide-y divide-slate-100 max-h-[360px] md:max-h-none overflow-y-auto">
+              <div className="md:col-span-4 bg-white border-b md:border-b-0 md:border-r border-slate-200 p-3 sm:p-4 space-y-2 divide-y divide-slate-100 max-h-[180px] sm:max-h-[360px] md:max-h-none overflow-y-auto">
                 <div className="pb-2 flex items-center justify-between">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block px-1">
+                  <span className="text-[10px] font-semibold   text-slate-400 block px-1">
                     Danh Sách Chương Trình ({activeAndPausedPrograms.length})
                   </span>
                 </div>
@@ -612,38 +649,38 @@ export default function CompetitionSchemeModal({
                             setEditFormData(JSON.parse(JSON.stringify(prog)));
                           }
                         }}
-                        className={`p-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2 select-none ${
+                        className={`p-2.5 rounded-lg border transition-colors cursor-pointer flex items-center justify-between gap-2 select-none ${
                           isSelected
-                            ? 'bg-emerald-50/90 border-emerald-400 shadow-2xs ring-1 ring-emerald-300'
+                            ? 'bg-emerald-50 border-emerald-300'
                             : 'bg-white hover:bg-slate-50 border-slate-200/80 text-slate-700'
                         }`}
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <span
-                            className={`w-6 h-6 rounded-lg text-xs font-black flex items-center justify-center shrink-0 ${
+                            className={`w-5 h-5 text-xs font-medium flex items-center justify-center shrink-0 ${
                               isSelected
-                                ? 'bg-emerald-600 text-white shadow-2xs'
+                                ? 'text-emerald-700'
                                 : 'bg-slate-100 text-slate-600'
                             }`}
                           >
                             {idx + 1}
                           </span>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1 truncate">
+                            <div className="flex items-start gap-1">
                               <h5
-                                className={`text-xs font-extrabold truncate ${
-                                  isSelected ? 'text-emerald-950' : 'text-slate-800'
+                                className={`text-sm font-semibold whitespace-normal break-words leading-snug ${
+                                  isSelected ? 'text-slate-900' : 'text-slate-700'
                                 }`}
                               >
                                 {prog.shortTitle || prog.title}
                               </h5>
                               {prog.isCustom && (
-                                <span className="text-[9px] font-black px-1 py-0.5 rounded bg-amber-400 text-slate-900 shrink-0">
+                                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
                                   Động
                                 </span>
                               )}
                             </div>
-                            <span className="text-[10px] text-slate-400 block truncate">
+                            <span className="text-[10px] text-slate-400 block whitespace-normal leading-tight">
                               {prog.time}
                             </span>
                           </div>
@@ -668,14 +705,14 @@ export default function CompetitionSchemeModal({
                             <button
                               type="button"
                               onClick={(e) => handleArchiveToggle(prog, true, e)}
-                              className="p-1 rounded-md text-slate-400 hover:text-amber-700 hover:bg-amber-50 transition-colors"
+                              className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition-colors"
                               title="Ngừng & Lưu trữ vĩnh viễn (không bao giờ tự bật lại)"
                             >
                               <Archive className="w-3.5 h-3.5" />
                             </button>
                           )}
                           <span
-                            className={`text-[9px] font-black px-1.5 py-0.5 rounded ${
+                            className={`text-[9px] font-semibold px-1.5 py-0.5 rounded ${
                               isActive
                                 ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                                 : 'bg-slate-100 text-slate-500 border border-slate-200'
@@ -695,7 +732,7 @@ export default function CompetitionSchemeModal({
                     <button
                       type="button"
                       onClick={() => setShowArchived((v) => !v)}
-                      className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/70 text-[10.5px] font-extrabold text-slate-600 transition-colors cursor-pointer"
+                      className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/70 text-[10.5px] font-semibold text-slate-600 transition-colors cursor-pointer"
                     >
                       <span className="flex items-center gap-1.5">
                         <Archive className="w-3.5 h-3.5 text-slate-500" />
@@ -717,7 +754,7 @@ export default function CompetitionSchemeModal({
                                   setEditFormData(JSON.parse(JSON.stringify(prog)));
                                 }
                               }}
-                              className={`p-2 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2 select-none opacity-80 ${
+                              className={`p-2 rounded-lg border transition-colors cursor-pointer flex items-center justify-between gap-2 select-none opacity-80 ${
                                 isSelected
                                   ? 'bg-slate-100 border-slate-400 ring-1 ring-slate-300'
                                   : 'bg-slate-50/70 hover:bg-slate-100 border-slate-200 text-slate-500'
@@ -742,7 +779,7 @@ export default function CompetitionSchemeModal({
                                     <ArchiveRestore className="w-3.5 h-3.5" />
                                   </button>
                                 )}
-                                <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">
+                                <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">
                                   Lưu trữ
                                 </span>
                               </div>
@@ -763,11 +800,11 @@ export default function CompetitionSchemeModal({
                     <div className="space-y-4 animate-in fade-in duration-150">
                       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
                         <div>
-                          <span className="text-[10px] font-black uppercase text-amber-700 tracking-wider flex items-center gap-1">
+                          <span className="text-[10px] font-semibold  text-slate-700  flex items-center gap-1">
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Chỉnh Sửa Cơ Cấu Chương Trình</span>
                           </span>
-                          <h4 className="text-sm sm:text-base font-black text-slate-900">
+                          <h4 className="text-sm sm:text-base font-semibold text-slate-900">
                             {editFormData.title}
                           </h4>
                         </div>
@@ -776,7 +813,7 @@ export default function CompetitionSchemeModal({
                           <button
                             type="button"
                             onClick={handleCancelEdit}
-                            className="px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold transition-all cursor-pointer"
+                            className="px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
                           >
                             Hủy
                           </button>
@@ -784,7 +821,7 @@ export default function CompetitionSchemeModal({
                             type="button"
                             disabled={isSaving}
                             onClick={handleSaveProgram}
-                            className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black transition-all flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 disabled:opacity-50"
+                            className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors flex items-center gap-1.5  cursor-pointer active:scale-95 disabled:opacity-50"
                           >
                             <Save className="w-3.5 h-3.5" />
                             <span>{isSaving ? 'Đang lưu...' : 'Lưu & Đồng Bộ'}</span>
@@ -793,9 +830,9 @@ export default function CompetitionSchemeModal({
                       </div>
 
                       {/* Basic Fields */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-white p-3.5 rounded-lg border border-slate-200 ">
                         <div className="space-y-1">
-                          <label className="text-[11px] font-extrabold text-slate-700 uppercase">
+                          <label className="text-[11px] font-semibold text-slate-700 ">
                             Tên Đầy Đủ Chương Trình
                           </label>
                           <input
@@ -807,7 +844,7 @@ export default function CompetitionSchemeModal({
                         </div>
 
                         <div className="space-y-1">
-                          <label className="text-[11px] font-extrabold text-slate-700 uppercase">
+                          <label className="text-[11px] font-semibold text-slate-700 ">
                             Tên Viết Tắt (Thẻ Tab)
                           </label>
                           <input
@@ -819,7 +856,7 @@ export default function CompetitionSchemeModal({
                         </div>
 
                         <div className="space-y-1 sm:col-span-2">
-                          <label className="text-[11px] font-extrabold text-slate-700 uppercase">
+                          <label className="text-[11px] font-semibold text-slate-700 ">
                             Thời Gian Áp Dụng
                           </label>
                           <input
@@ -833,10 +870,10 @@ export default function CompetitionSchemeModal({
                       </div>
 
                       {/* Conditions Editor */}
-                      <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-2.5">
+                      <div className="bg-white p-3.5 rounded-lg border border-slate-200  space-y-2.5">
                         <div className="flex items-center justify-between">
-                          <label className="text-xs font-black uppercase text-emerald-900 tracking-wider flex items-center gap-1.5">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                          <label className="text-xs font-semibold  text-emerald-900  flex items-center gap-1.5">
+                            <CheckCircle2 className="w-4 h-4 text-slate-400" />
                             <span>Điều Kiện Tham Gia / Đạt Thưởng</span>
                           </label>
                           <button
@@ -857,7 +894,7 @@ export default function CompetitionSchemeModal({
                           {editFormData.conditions && editFormData.conditions.length > 0 ? (
                             editFormData.conditions.map((cond, idx) => (
                               <div key={idx} className="flex items-center gap-2">
-                                <span className="text-xs font-black text-slate-400 w-4 text-center">
+                                <span className="text-xs font-semibold text-slate-400 w-4 text-center">
                                   {idx + 1}.
                                 </span>
                                 <input
@@ -891,10 +928,10 @@ export default function CompetitionSchemeModal({
                       </div>
 
                       {/* Reward Tiers Editor */}
-                      <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-2.5">
+                      <div className="bg-white p-3.5 rounded-lg border border-slate-200  space-y-2.5">
                         <div className="flex items-center justify-between">
-                          <label className="text-xs font-black uppercase text-amber-900 tracking-wider flex items-center gap-1.5">
-                            <Award className="w-4 h-4 text-amber-600" />
+                          <label className="text-xs font-semibold  text-slate-900  flex items-center gap-1.5">
+                            <Award className="w-4 h-4 text-slate-400" />
                             <span>Cơ Cấu Mức Thưởng Theo Bậc</span>
                           </label>
                           <button
@@ -904,7 +941,7 @@ export default function CompetitionSchemeModal({
                               list.push({ condition: '', reward: '' });
                               setEditFormData({ ...editFormData, tiers: list });
                             }}
-                            className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 rounded-md text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                            className="px-2 py-1 bg-slate-50 hover:bg-slate-100 text-slate-900 rounded-md text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                           >
                             <Plus className="w-3 h-3" />
                             <span>Thêm mức thưởng</span>
@@ -914,10 +951,10 @@ export default function CompetitionSchemeModal({
                         <div className="space-y-2.5">
                           {editFormData.tiers && editFormData.tiers.length > 0 ? (
                             editFormData.tiers.map((tier, idx) => (
-                              <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                              <div key={idx} className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
                                 {/* Dòng 1: Bậc số & Điều kiện đạt */}
                                 <div className="flex items-center gap-2">
-                                  <span className="w-6 h-6 rounded-md bg-amber-500 text-white font-black text-xs flex items-center justify-center shrink-0 shadow-2xs">
+                                  <span className="w-6 h-6 rounded-md bg-slate-500 text-white font-semibold text-xs flex items-center justify-center shrink-0 ">
                                     {idx + 1}
                                   </span>
                                   <input
@@ -929,7 +966,7 @@ export default function CompetitionSchemeModal({
                                       setEditFormData({ ...editFormData, tiers: list });
                                     }}
                                     placeholder="Điều kiện đạt (VD: Mức 1: Bán ≥ 50 thùng)"
-                                    className="flex-1 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-900 outline-none focus:ring-2 focus:ring-amber-500"
+                                    className="flex-1 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-900 outline-none focus:ring-2 focus:ring-slate-500"
                                   />
                                   <button
                                     type="button"
@@ -945,8 +982,8 @@ export default function CompetitionSchemeModal({
                                 </div>
 
                                 {/* Dòng 2: Mức thưởng ở dòng phía dưới */}
-                                <div className="pl-8 flex items-center gap-2">
-                                  <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wide shrink-0">
+                                <div className="pl-7 flex items-center gap-2">
+                                  <span className="text-[11px] font-bold text-emerald-800  tracking-wide shrink-0">
                                     Mức Thưởng:
                                   </span>
                                   <input
@@ -970,9 +1007,9 @@ export default function CompetitionSchemeModal({
                       </div>
 
                       {/* Details Editor */}
-                      <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs space-y-2.5">
+                      <div className="bg-white p-3.5 rounded-lg border border-slate-200  space-y-2.5">
                         <div className="flex items-center justify-between">
-                          <label className="text-xs font-black uppercase text-slate-800 tracking-wider flex items-center gap-1.5">
+                          <label className="text-xs font-semibold  text-slate-800  flex items-center gap-1.5">
                             <FileText className="w-4 h-4 text-slate-600" />
                             <span>Quy Định & Nội Dung Chi Tiết</span>
                           </label>
@@ -994,7 +1031,7 @@ export default function CompetitionSchemeModal({
                           {editFormData.details && editFormData.details.length > 0 ? (
                             editFormData.details.map((detail, idx) => (
                               <div key={idx} className="flex items-center gap-2">
-                                <span className="text-xs font-black text-slate-400 w-4 text-center">
+                                <span className="text-xs font-semibold text-slate-400 w-4 text-center">
                                   {idx + 1}.
                                 </span>
                                 <input
@@ -1034,54 +1071,59 @@ export default function CompetitionSchemeModal({
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-slate-200">
                         <div>
                           <div className="flex items-center gap-2 flex-wrap">
-                            <h4 className="text-base sm:text-lg font-black text-slate-900">
+                            <h4 className="text-base sm:text-lg font-semibold text-slate-900">
                               {currentProgram.title}
                             </h4>
                             <span
-                              className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
+                              className={`text-xs font-medium ${
                                 isProgramArchivedStrict(currentProgram)
                                   ? 'bg-slate-200 text-slate-700 border-slate-300'
                                   : isProgramActiveStrict(currentProgram)
-                                  ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                                  : 'bg-rose-100 text-rose-800 border-rose-300'
+                                  ? 'text-emerald-700'
+                                   : 'text-slate-500'
                               }`}
                             >
                               {isProgramArchivedStrict(currentProgram)
-                                ? '⏹ Đã Ngừng & Lưu Trữ'
+                                ? 'Đã Ngừng & Lưu Trữ'
                                 : isProgramActiveStrict(currentProgram)
-                                ? '● Đang Áp Dụng'
-                                : '○ Đang Tạm Dừng'}
+                                ? 'Đang Áp Dụng'
+                                : 'Đang Tạm Dừng'}
                             </span>
                           </div>
 
-                          <div className="flex items-center gap-2 mt-1 text-xs text-slate-600 font-semibold">
+                          <div className="flex items-center gap-2 mt-1 text-xs text-slate-600 font-semibold flex-wrap">
                             <Calendar className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                             <span className="font-mono">{currentProgram.time}</span>
+                            {currentProgram.range && (
+                              <span className="hidden">
+                                Dải ô: {currentProgram.range}
+                              </span>
+                            )}
                           </div>
                         </div>
 
                         {/* Supervisor Edit Buttons */}
                         {isSupervisor && (
-                          <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto flex-wrap">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full">
                             {isProgramArchivedStrict(currentProgram) ? (
                               <button
                                 type="button"
                                 onClick={(e) => handleArchiveToggle(currentProgram, false, e)}
-                                className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-black rounded-xl flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer active:scale-95 shrink-0"
+                                className="min-h-[44px] w-full px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-medium rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer"
                                 title="Khôi phục chương trình về danh sách (trạng thái Tắt)"
                               >
                                 <ArchiveRestore className="w-3.5 h-3.5" />
-                                <span>Khôi Phục Về Danh Sách</span>
+                                <span>Khôi Phục</span>
                               </button>
                             ) : !isProgramActiveStrict(currentProgram) ? (
                               <button
                                 type="button"
                                 onClick={(e) => handleArchiveToggle(currentProgram, true, e)}
-                                className="px-3 py-2 bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-amber-900 border border-slate-300 hover:border-amber-300 text-xs font-black rounded-xl flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer active:scale-95 shrink-0"
+                                className="min-h-[44px] w-full px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-medium rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer"
                                 title="Ngừng hẳn & ẩn vào kho lưu trữ"
                               >
                                 <Archive className="w-3.5 h-3.5" />
-                                <span>Ngừng & Lưu Trữ</span>
+                                <span>Ngừng & Lưu</span>
                               </button>
                             ) : null}
 
@@ -1089,21 +1131,21 @@ export default function CompetitionSchemeModal({
                               <button
                                 type="button"
                                 onClick={() => onOpenDynamicBuilder(currentProgram)}
-                                className="px-3 py-2 bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs font-black rounded-xl flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 shrink-0"
+                                className="min-h-[44px] w-full px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-medium rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer"
                                 title="Cấu hình cột hiển thị, dải ô Sheet và công thức"
                               >
                                 <Sliders className="w-3.5 h-3.5" />
-                                <span>Cấu Hình Cột & Dải Ô</span>
+                                <span>Cấu Hình</span>
                               </button>
                             )}
 
                             <button
                               type="button"
                               onClick={() => handleStartEdit(currentProgram)}
-                              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 shrink-0"
+                              className="min-h-[44px] w-full px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white border border-emerald-700 text-xs font-medium rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
-                              <span>Chỉnh Sửa Cơ Cấu</span>
+                              <span>Chỉnh Sửa</span>
                             </button>
                           </div>
                         )}
@@ -1112,17 +1154,17 @@ export default function CompetitionSchemeModal({
                       {/* Section 1: Conditions */}
                       {currentProgram.conditions && currentProgram.conditions.length > 0 && (
                         <div className="space-y-2.5">
-                          <h5 className="text-xs font-extrabold uppercase text-emerald-900 tracking-wider flex items-center gap-1.5">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                          <h5 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
+                            <CheckCircle2 className="w-4 h-4 text-slate-400" />
                             <span>Điều Kiện Tham Gia / Đạt Thưởng</span>
                           </h5>
                           <div className="space-y-2">
                             {currentProgram.conditions.map((cond, idx) => (
                               <div
                                 key={idx}
-                                className="flex items-start gap-2.5 p-3 rounded-xl bg-white border border-slate-200/80 text-xs sm:text-sm text-slate-800 font-medium shadow-2xs"
+                                className="flex items-start gap-2.5 py-2.5 text-sm text-slate-700 border-b border-slate-200 last:border-b-0"
                               >
-                                <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                                <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0 mt-2" />
                                 <span className="leading-relaxed">{cond}</span>
                               </div>
                             ))}
@@ -1133,34 +1175,34 @@ export default function CompetitionSchemeModal({
                       {/* Section 2: Reward Tiers */}
                       {currentProgram.tiers && currentProgram.tiers.length > 0 && (
                         <div className="space-y-2.5">
-                          <h5 className="text-xs font-extrabold uppercase text-amber-900 tracking-wider flex items-center gap-1.5">
-                            <Award className="w-4 h-4 text-amber-600" />
+                          <h5 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
+                            <Award className="w-4 h-4 text-slate-400" />
                             <span>Cơ Cấu Mức Thưởng Chi Tiết</span>
                           </h5>
                           <div className="space-y-2.5">
                             {currentProgram.tiers.map((tier, idx) => (
                               <div
                                 key={idx}
-                                className="p-3 sm:p-3.5 rounded-xl bg-gradient-to-br from-amber-50/60 via-white to-emerald-50/40 border border-amber-200 hover:border-amber-300 transition-all shadow-2xs space-y-2.5 overflow-hidden"
+                                className="py-3 border-b border-slate-200 last:border-b-0 space-y-2.5"
                               >
                                 {/* Dòng 1: Điều kiện / Mức đạt */}
                                 <div className="flex items-start gap-2.5">
-                                  <span className="w-6 h-6 rounded-md bg-amber-500 text-white font-black text-xs flex items-center justify-center shrink-0 shadow-2xs mt-0.5">
+                                  <span className="w-5 h-5 text-slate-500 font-medium text-xs flex items-center justify-center shrink-0 mt-0.5">
                                     {idx + 1}
                                   </span>
-                                  <span className="text-xs sm:text-sm font-bold text-slate-900 break-words leading-snug flex-1">
+                                  <span className="text-sm font-medium text-slate-900 break-words leading-snug flex-1">
                                     {tier.condition}
                                   </span>
                                 </div>
 
                                 {/* Dòng 2: Phần thưởng xếp ở dòng phía dưới, không bị tràn khỏi ô */}
-                                <div className="pl-8">
-                                  <div className="inline-flex flex-wrap items-center gap-1.5 px-3 py-1.5 bg-emerald-700 text-white rounded-lg font-black text-xs shadow-2xs max-w-full break-words">
-                                    <Gift className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                                    <span className="text-[11px] font-bold text-emerald-200 uppercase tracking-wider shrink-0">
+                                <div className="pl-7">
+                                  <div className="inline-flex flex-wrap items-baseline gap-1.5 max-w-full break-words">
+                                    
+                                    <span className="text-xs text-slate-500 font-medium shrink-0">
                                       Mức Thưởng:
                                     </span>
-                                    <span className="text-white break-words text-xs sm:text-sm font-black">
+                                    <span className="text-sm font-semibold text-emerald-800 break-words">
                                       {tier.reward}
                                     </span>
                                   </div>
@@ -1174,7 +1216,7 @@ export default function CompetitionSchemeModal({
                       {/* Section 3: Details & Regulations */}
                       {currentProgram.details && currentProgram.details.length > 0 && (
                         <div className="space-y-2.5">
-                          <h5 className="text-xs font-extrabold uppercase text-slate-700 tracking-wider flex items-center gap-1.5">
+                          <h5 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
                             <FileText className="w-4 h-4 text-slate-500" />
                             <span>Quy Định & Nội Dung Chi Tiết</span>
                           </h5>
@@ -1182,9 +1224,9 @@ export default function CompetitionSchemeModal({
                             {currentProgram.details.map((detail, idx) => (
                               <div
                                 key={idx}
-                                className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/70 text-xs sm:text-sm text-slate-700"
+                                className="flex items-start gap-2.5 py-2.5 text-sm text-slate-700 border-b border-slate-200 last:border-b-0"
                               >
-                                <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                                <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0 mt-2" />
                                 <span className="leading-relaxed font-medium">{detail}</span>
                               </div>
                             ))}
@@ -1214,8 +1256,8 @@ export default function CompetitionSchemeModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="bg-slate-100 px-4 sm:px-6 py-3 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
-          <div className="text-[11px] text-slate-500 font-medium">
+        <div className="bg-white px-4 sm:px-6 py-3 border-t border-slate-200 flex items-center justify-end gap-3 shrink-0">
+          <div className="hidden">
             {isSupervisor
               ? 'Chỉ tài khoản Giám Sát mới có quyền lưu cấu hình và khôi phục mặc định.'
               : 'Dữ liệu được đồng bộ từ Cơ Cấu Thi Đua do Giám Sát thiết lập.'}
@@ -1224,7 +1266,7 @@ export default function CompetitionSchemeModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition-all cursor-pointer shadow-xs active:scale-95 shrink-0"
+            className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-lg transition-colors cursor-pointer  active:scale-95 shrink-0"
           >
             Đóng
           </button>

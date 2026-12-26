@@ -1,14 +1,14 @@
 import React, { useState, useEffect, useMemo, Fragment, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'motion/react';
-import { Layers, ChevronDown, ChevronRight, ChevronLeft, ChevronUp, Eye, EyeOff, X, Search, TrendingUp, Info, ArrowUpDown, Award, Calendar, DollarSign, User, AlertTriangle, ShoppingBag, Trophy, BarChart2, Maximize2, Minimize2, Plus, Minus, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import { Layers, ChevronDown, ChevronRight, ChevronLeft, ChevronUp, Eye, EyeOff, X, Search, TrendingUp, Info, ArrowUpDown, Award, Calendar, DollarSign, User, AlertTriangle, ShoppingBag, Trophy, BarChart2, Maximize2, Minimize2, Plus, Minus, CheckCircle2, AlertCircle, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Cell } from 'recharts';
 import { SoBanRaw, EmployeeTargetRow, GrowthRow, AnnualBonusEmployeeRow, AnnualBonusGroup } from '../types';
 import { cleanEmployeeName, generateMockAnnualBonusData, parseFlexibleVolume } from '../utils/sheetParser';
-import { getSalesCycleDates, getCycleNameFromStartDate, formatDateToVN } from '../utils/cycleHelper';
+import { getSalesCycleDates, getCycleNameFromStartDate, formatDateToVN, getCycleMetrics } from '../utils/cycleHelper';
 import { formatValue as centralFormatValue, formatQuantity as centralFormatQuantity, formatRevenue as centralFormatRevenue, formatGrowthPct as centralFormatGrowthPct, formatGapNumber as centralFormatGapNumber } from '../utils/formatters';
-import { EmployeeSelect } from './EmployeeSelect';
+
 import { MobileSectorTable } from './MobileSectorTable';
 import { GrowthTableView } from './GrowthTableView';
 import { SectorIconPickerModal, getStoredSectorIcons, saveStoredSectorIcon, SectorIconConfig, SECTOR_ICON_STORAGE_KEY } from './SectorIconPickerModal';
@@ -16,6 +16,8 @@ import { saveSectorIconsToFirestore, subscribeSectorIconsFromFirestore } from '.
 import ZaloShareImageModal, { ZaloIcon } from './ZaloShareImageModal';
 import { notify } from '../utils/notify';
 import { useDialogFocus } from '../utils/useDialogFocus';
+import { useAppTheme } from '../theme/themeConfig';
+import { TetCornerBlossomSVG, TetCardAccent, TetMiniLanternSVG } from './TetThemeAssets';
 
 // Pure utility helper functions defined outside of the component to avoid Temporal Dead Zone (hoisting) issues
 const parseValueFromString = (v: any): number => {
@@ -375,9 +377,44 @@ interface TargetAnalysisProps {
   cycleEndDate?: string;
   onStartDateChange?: (val: string) => void;
   onEndDateChange?: (val: string) => void;
+  canEditCycle?: boolean;
+  onOpenCycleModal?: () => void;
   isSidebarCollapsed?: boolean;
   onOpenZaloShare?: () => void;
 }
+
+const AnimatedPercentValue = ({ value, reduceMotion }: { value: number; reduceMotion: boolean }) => {
+  const [displayValue, setDisplayValue] = useState(value);
+  const currentValue = useRef(value);
+
+  useEffect(() => {
+    const startValue = currentValue.current;
+    if (reduceMotion || startValue === value) {
+      currentValue.current = value;
+      setDisplayValue(value);
+      return;
+    }
+
+    const duration = 700;
+    let startedAt = 0;
+    let frameId = 0;
+    const animate = (time: number) => {
+      if (!startedAt) startedAt = time;
+      const progress = Math.min(1, (time - startedAt) / duration);
+      const eased = progress < 0.5 ? 4 * progress * progress * progress : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+      const nextValue = startValue + (value - startValue) * eased;
+      currentValue.current = nextValue;
+      setDisplayValue(nextValue);
+      if (progress < 1) frameId = requestAnimationFrame(animate);
+      else currentValue.current = value;
+    };
+
+    frameId = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(frameId);
+  }, [value, reduceMotion]);
+
+  return <>{displayValue.toFixed(1)}%</>;
+};
 
 export default function TargetAnalysis({ 
   transactions, 
@@ -393,16 +430,19 @@ export default function TargetAnalysis({
   annualBonusData = [],
   salesSubTab: salesSubTabProp,
   onSalesSubTabChange,
-  onSelectEmployee,
-  availableEmployees,
+
   profileRole,
   cycleStartDate: cycleStartDateProp,
   cycleEndDate: cycleEndDateProp,
   onStartDateChange,
   onEndDateChange,
+  canEditCycle = false,
+  onOpenCycleModal,
   isSidebarCollapsed = false,
   onOpenZaloShare,
 }: TargetAnalysisProps) {
+  const { isTetTheme } = useAppTheme();
+  const shouldReduceMotion = useReducedMotion();
   const [localSalesSubTab, setLocalSalesSubTab] = useState<'tiendo' | 'doanhso' | 'tangtruong' | 'thuongnam'>('tiendo');
   const salesSubTab = salesSubTabProp !== undefined ? salesSubTabProp : localSalesSubTab;
   const setSalesSubTab = onSalesSubTabChange !== undefined ? onSalesSubTabChange : setLocalSalesSubTab;
@@ -469,9 +509,12 @@ export default function TargetAnalysis({
     const updated = { ...customSectorIcons, [category]: config };
     setCustomSectorIcons(updated);
     try {
-      await saveSectorIconsToFirestore(updated, 'Supervisor');
-    } catch (e) {
-      console.error('Error saving sector icons to Firestore:', e);
+      const synced = await saveSectorIconsToFirestore(updated, 'Supervisor');
+      if (!synced) {
+        notify.warning('Đã lưu biểu tượng cục bộ (chưa đồng bộ được lên máy chủ).');
+      }
+    } catch {
+      notify.warning('Đã lưu biểu tượng cục bộ (chưa đồng bộ được lên máy chủ).');
     }
   };
 
@@ -538,73 +581,15 @@ export default function TargetAnalysis({
     }
   };
 
-  const getCycleStats = () => {
-    if (!cycleStartDate || !cycleEndDate) {
-      return { totalDays: 0, currentDayNum: 0, percentage: 0 };
-    }
-    const start = new Date(cycleStartDate);
-    const end = new Date(cycleEndDate);
-    start.setHours(0,0,0,0);
-    end.setHours(0,0,0,0);
+  const cycleMetrics = useMemo(
+    () => getCycleMetrics(cycleStartDate, cycleEndDate),
+    [cycleStartDate, cycleEndDate]
+  );
 
-    const today = new Date();
-    today.setHours(0,0,0,0);
-
-    const totalMs = end.getTime() - start.getTime();
-    if (totalMs < 0) {
-      return { totalDays: 0, currentDayNum: 0, percentage: 100 };
-    }
-    const totalDays = Math.round(totalMs / (1000 * 60 * 60 * 24)) + 1;
-
-    let currentDayNum = 0;
-    if (today < start) {
-      currentDayNum = 0;
-    } else if (today > end) {
-      currentDayNum = totalDays;
-    } else {
-      currentDayNum = Math.round((today.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-    }
-
-    const percentage = totalDays > 0 ? Math.round((currentDayNum / totalDays) * 100) : 0;
-    return {
-      totalDays,
-      currentDayNum,
-      percentage: Math.min(100, Math.max(0, percentage))
-    };
-  };
-
-  const { totalDays: totalDaysInCycle, currentDayNum: currentDayInCycle, percentage: cyclePercentage } = getCycleStats();
-
-  const getRemainingDaysExcludingSundays = () => {
-    if (!cycleStartDate || !cycleEndDate) return 1;
-    const start = new Date(cycleStartDate);
-    const end = new Date(cycleEndDate);
-    const today = new Date();
-    
-    start.setHours(0,0,0,0);
-    end.setHours(0,0,0,0);
-    today.setHours(0,0,0,0);
-
-    if (end < start) return 1;
-
-    let current: Date;
-    if (today < start) {
-      current = new Date(start);
-    } else {
-      current = new Date(today);
-    }
-
-    let count = 0;
-    while (current <= end) {
-      if (current.getDay() !== 0) { // 0 is Sunday
-        count++;
-      }
-      current.setDate(current.getDate() + 1);
-    }
-    return Math.max(1, count);
-  };
-
-  const remainingDays = getRemainingDaysExcludingSundays();
+  const totalDaysInCycle = cycleMetrics.totalDays;
+  const currentDayInCycle = cycleMetrics.currentDayNum;
+  const cyclePercentage = cycleMetrics.percentage;
+  const remainingDays = Math.max(1, cycleMetrics.remainingWorkDays);
 
   // Clean group name helper
   const cleanGroupNameLabel = (name: string) => {
@@ -759,14 +744,14 @@ export default function TargetAnalysis({
     title: string;
     sectorKey?: string;
     sector?: 'CLF' | 'MCC' | 'NDFC';
+    groupName?: string;
     targetCol?: string;
     actualCol?: string;
     fallbackKey?: string;
     compositeParts?: { targetCol: string; actualCol: string; fallbackKey: string }[];
   } | null>(null);
 
-  const [modalSearchTerm, setModalSearchTerm] = useState('');
-  const [modalSortField, setModalSortField] = useState<'name' | 'target' | 'actual' | 'completionRate' | 'conThieu' | 'soThungCanBan' | 'soThungT7' | 'none'>('none');
+  const [modalSortField, setModalSortField] = useState<'name' | 'target' | 'actual' | 'completionRate' | 'conThieu' | 'soThungCanBan' | 'none'>('none');
   const [modalSortOrder, setModalSortOrder] = useState<'desc' | 'asc'>('desc');
   const [isModalFullscreen, setIsModalFullscreen] = useState(false);
 
@@ -785,7 +770,7 @@ export default function TargetAnalysis({
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && selectedTargetDetail) {
+      if (e.key === 'Escape' && selectedTargetDetail && !targetZaloModalState) {
         if (document.fullscreenElement) {
           document.exitFullscreen().catch(() => {});
         } else {
@@ -882,57 +867,125 @@ export default function TargetAnalysis({
     setSharingTargetDetail(true);
 
     const titleText = selectedTargetDetail.title.replace(/^\d+[\.\-\s]+\s*/, '');
-    const tableEl = targetEl.querySelector('table');
-    const requiredWidth = Math.max(820, targetEl.scrollWidth, tableEl ? tableEl.scrollWidth + 20 : 0);
+    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+    const liveTables = Array.from(targetEl.querySelectorAll('table')) as HTMLTableElement[];
+    const liveVisibleTable = liveTables.find((t) => t.offsetParent !== null) || liveTables[0] || null;
+    const liveTableWidth = liveVisibleTable ? Math.ceil(liveVisibleTable.scrollWidth) : 0;
+    const requiredWidth = isMobileViewport
+      ? Math.max(390, targetEl.clientWidth || 390, liveTableWidth + 12)
+      : Math.max(820, targetEl.scrollWidth, liveTableWidth + 20);
 
-    const origStyle = {
-      width: targetEl.style.width,
-      minWidth: targetEl.style.minWidth,
-      maxWidth: targetEl.style.maxWidth,
-      overflow: targetEl.style.overflow,
-    };
-
-    const overflowEls = Array.from(targetEl.querySelectorAll('.overflow-x-auto, .overflow-y-auto, .overflow-auto')) as HTMLElement[];
-    const origOverflowStyles = overflowEls.map((el) => ({
-      el,
-      overflow: el.style.overflow,
-      overflowX: el.style.overflowX,
-      overflowY: el.style.overflowY,
-      maxHeight: el.style.maxHeight,
-      width: el.style.width,
-      minWidth: el.style.minWidth,
-    }));
-
-    const buttons = Array.from(targetEl.querySelectorAll('button')) as HTMLButtonElement[];
-    const origButtonDisplays = buttons.map((btn) => ({
-      btn,
-      display: btn.style.display,
-    }));
+    let offscreenHost: HTMLElement | null = null;
 
     try {
-      buttons.forEach((btn) => { btn.style.display = 'none'; });
-      overflowEls.forEach((el) => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+
+      offscreenHost = document.createElement('div');
+      Object.assign(offscreenHost.style, {
+        position: 'fixed',
+        left: '-100000px',
+        top: '0',
+        width: `${requiredWidth}px`,
+        height: 'auto',
+        overflow: 'visible',
+        zIndex: '-1',
+        pointerEvents: 'none',
+      });
+
+      const exportNode = targetEl.cloneNode(true) as HTMLElement;
+      Object.assign(exportNode.style, {
+        position: 'static',
+        left: 'auto',
+        top: 'auto',
+        width: `${requiredWidth}px`,
+        minWidth: `${requiredWidth}px`,
+        maxWidth: `${requiredWidth}px`,
+        height: 'auto',
+        minHeight: '0',
+        maxHeight: 'none',
+        overflow: 'visible',
+        margin: '0',
+        transform: 'none',
+        opacity: '1',
+        backgroundColor: '#ffffff',
+        borderRadius: '0px',
+        boxShadow: 'none',
+      });
+
+      const liveSelects = targetEl.querySelectorAll<HTMLSelectElement>('select');
+      const clonedSelects = exportNode.querySelectorAll<HTMLSelectElement>('select');
+      clonedSelects.forEach((clonedSel, idx) => {
+        const liveSel = liveSelects.item(idx);
+        if (liveSel) {
+          clonedSel.value = liveSel.value;
+          Array.from(clonedSel.options).forEach((opt, optIdx) => {
+            if (optIdx === liveSel.selectedIndex) {
+              opt.setAttribute('selected', 'selected');
+            } else {
+              opt.removeAttribute('selected');
+            }
+          });
+        }
+      });
+
+      exportNode.querySelectorAll<HTMLElement>('[data-capture-hide="true"], button, select').forEach((el) => {
+        el.remove();
+      });
+
+      const inactiveSelector = isMobileViewport ? '.hidden.md\\:flex' : '.block.md\\:hidden';
+      exportNode.querySelectorAll<HTMLElement>(inactiveSelector).forEach((el) => {
+        el.remove();
+      });
+
+      exportNode.querySelectorAll<HTMLElement>('[data-capture-flow="true"], .overflow-x-auto, .overflow-y-auto, .overflow-auto').forEach((el) => {
+        el.style.flex = 'none';
+        el.style.height = 'auto';
+        el.style.minHeight = '0';
+        el.style.maxHeight = 'none';
         el.style.overflow = 'visible';
         el.style.overflowX = 'visible';
         el.style.overflowY = 'visible';
-        el.style.maxHeight = 'none';
         el.style.width = '100%';
-        el.style.minWidth = '100%';
+        el.scrollTop = 0;
       });
 
-      targetEl.style.width = `${requiredWidth}px`;
-      targetEl.style.minWidth = `${requiredWidth}px`;
-      targetEl.style.maxWidth = 'none';
-      targetEl.style.overflow = 'visible';
+      exportNode.querySelectorAll<HTMLElement>('thead, tfoot').forEach((el) => {
+        el.style.position = 'static';
+      });
 
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      offscreenHost.appendChild(exportNode);
+      document.body.appendChild(offscreenHost);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 
-      const dataUrl = await toPng(targetEl, {
+      const cloneTable = exportNode.querySelector('table') as HTMLTableElement | null;
+      const finalWidth = Math.ceil(
+        Math.max(requiredWidth, exportNode.scrollWidth, cloneTable ? cloneTable.scrollWidth + 12 : 0)
+      );
+      if (finalWidth > requiredWidth) {
+        offscreenHost.style.width = `${finalWidth}px`;
+        exportNode.style.width = `${finalWidth}px`;
+        exportNode.style.minWidth = `${finalWidth}px`;
+        exportNode.style.maxWidth = `${finalWidth}px`;
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      }
+
+      const exportRect = exportNode.getBoundingClientRect();
+      const tableRect = cloneTable?.getBoundingClientRect();
+      const footerRects = Array.from(cloneTable?.querySelectorAll('tfoot') || []).map((footer) => footer.getBoundingClientRect());
+      const contentBottom = Math.max(tableRect?.bottom || 0, ...footerRects.map((rect) => rect.bottom));
+      const naturalHeight = Math.ceil(Math.max(exportNode.scrollHeight, exportRect.height));
+      const tableContentHeight = contentBottom > 0
+        ? Math.ceil(contentBottom - exportRect.top + (isMobileViewport ? 12 : 18))
+        : 0;
+      const exportHeight = Math.max(naturalHeight, tableContentHeight);
+
+      const dataUrl = await toPng(exportNode, {
         quality: 0.98,
         cacheBust: true,
         pixelRatio: 2,
         backgroundColor: '#ffffff',
-        width: requiredWidth
+        width: finalWidth,
+        height: exportHeight,
       });
 
       const res = await fetch(dataUrl);
@@ -981,20 +1034,7 @@ export default function TargetAnalysis({
       console.error('Lỗi xuất ảnh chi tiết qua Zalo:', err);
       notify.error('Không thể xuất hình ảnh chi tiết. Vui lòng thử lại!');
     } finally {
-      origButtonDisplays.forEach(({ btn, display }) => { btn.style.display = display; });
-      origOverflowStyles.forEach(({ el, overflow, overflowX, overflowY, maxHeight, width, minWidth }) => {
-        el.style.overflow = overflow;
-        el.style.overflowX = overflowX;
-        el.style.overflowY = overflowY;
-        el.style.maxHeight = maxHeight;
-        el.style.width = width;
-        el.style.minWidth = minWidth;
-      });
-      targetEl.style.width = origStyle.width;
-      targetEl.style.minWidth = origStyle.minWidth;
-      targetEl.style.maxWidth = origStyle.maxWidth;
-      targetEl.style.overflow = origStyle.overflow;
-
+      offscreenHost?.remove();
       setSharingTargetDetail(false);
     }
   };
@@ -1240,7 +1280,6 @@ export default function TargetAnalysis({
       title: `Chi Tiết Thực Hiện Chỉ Tiêu Ngành Hàng ${sectorKey}`,
       sectorKey
     });
-    setModalSearchTerm('');
     setModalSortField('none');
     setModalSortOrder('desc');
   };
@@ -1327,17 +1366,17 @@ export default function TargetAnalysis({
     setSelectedTargetDetail({
       title: `Chi Tiết Thực Hiện Chỉ Tiêu Nhóm Sản Phẩm ${groupName.replace(/^\d+[\.\-\s]+\s*/, '')}`,
       sector,
+      groupName,
       targetCol,
       actualCol,
       fallbackKey,
       compositeParts
     });
-    setModalSearchTerm('');
     setModalSortField('none');
     setModalSortOrder('desc');
   };
 
-  const toggleModalSort = (field: 'name' | 'target' | 'actual' | 'completionRate' | 'conThieu' | 'soThungCanBan' | 'soThungT7') => {
+  const toggleModalSort = (field: 'name' | 'target' | 'actual' | 'completionRate' | 'conThieu' | 'soThungCanBan') => {
     if (modalSortField === field) {
       setModalSortOrder(modalSortOrder === 'desc' ? 'asc' : 'desc');
     } else {
@@ -1472,11 +1511,6 @@ export default function TargetAnalysis({
     return { target: 0, actual: 0 };
   };
 
-  const isBotNgotDetail = selectedTargetDetail && selectedTargetDetail.title && (
-    selectedTargetDetail.title.toLowerCase().includes('bột ngọt') ||
-    selectedTargetDetail.title.toLowerCase().includes('bot ngot')
-  );
-
   // Extract modal unique employee names and preparation metrics
   const modalEmployees = employees
     .map(e => e.name)
@@ -1517,59 +1551,18 @@ export default function TargetAnalysis({
             ? -Math.ceil(Math.abs(conThieu) / density) 
             : 0;
 
-        let soThungT7 = 0;
-        if (isBotNgotDetail && ndfcDetailedRows) {
-          const match = ndfcDetailedRows.find(r => {
-            const physIdx = r._physicalRowIndex;
-            if (physIdx < 39 || physIdx > 46) return false;
-            
-            // Robust matching: check if any cell value matches the employee name
-            const rowKeys = Object.keys(r);
-            const matchesAnyCol = rowKeys.some(k => {
-              if (k === '_detectedSector' || k === '_physicalRowIndex' || k === 'AA') return false;
-              const val = r[k];
-              if (!val || typeof val !== 'string') return false;
-              
-              const clean = (s: string) => s.toLowerCase().trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9]/g, '');
-              const c1 = clean(val);
-              const c2 = clean(empName);
-              if (!c1 || !c2) return false;
-              return c1 === c2 || (c1.length >= 4 && c2.length >= 4 && (c1.includes(c2) || c2.includes(c1)));
-            });
-            
-            if (matchesAnyCol) return true;
-            return matchesEmployee(r, empName);
-          });
-          if (match) {
-            const val = match['AA'];
-            if (val !== null && val !== undefined) {
-              if (typeof val === 'number') {
-                soThungT7 = val;
-              } else {
-                const cleaned = String(val).replace(/[^0-9.-]/g, '');
-                soThungT7 = parseFloat(cleaned) || 0;
-              }
-            }
-          }
-        }
-
         return {
           name: empName,
           target,
           actual,
           completionRate,
           conThieu,
-          soThungCanBan,
-          soThungT7
+          soThungCanBan
         };
       })
     : [];
 
-  const filteredModalData = preparedModalData.filter(item => 
-    item.name.toLowerCase().includes(modalSearchTerm.toLowerCase())
-  );
-
-  const sortedModalData = [...filteredModalData].sort((a, b) => {
+  const sortedModalData = [...preparedModalData].sort((a, b) => {
     const valA = a[modalSortField];
     const valB = b[modalSortField];
 
@@ -1583,6 +1576,10 @@ export default function TargetAnalysis({
     const numB = typeof valB === 'number' ? valB : 0;
     return modalSortOrder === 'asc' ? numA - numB : numB - numA;
   });
+
+  const totalKHMHCount = selectedTargetDetail?.sectorKey
+    ? getKHMHCount(selectedTargetDetail.sectorKey, 'Tất cả')
+    : 0;
 
   const isClfExpanded = !!expandedSectors['CLF'];
   const isMccExpanded = !!expandedSectors['MCC'];
@@ -1901,21 +1898,7 @@ export default function TargetAnalysis({
     });
   };
 
-  const shouldHighlightYellow = (name: string): boolean => {
-    const cleanName = name.toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/đ/g, "d");
-    return (
-      cleanName.includes('tong cao cap') ||
-      cleanName.includes('simply dau gao lut') ||
-      cleanName.includes('tong trung cap') ||
-      cleanName.includes('tong san pham ngach') ||
-      cleanName.includes('tong dau dong goi nho') ||
-      cleanName.includes('tong dau dong goi lon') ||
-      cleanName.includes('dau dong goi lon')
-    );
-  };
+  const shouldHighlightYellow = (_name: string): boolean => false;
 
   const sectorsInfo: { [key: string]: { name: string; desc: string; color: string } } = {
     CLF: { name: 'Dầu ăn và chất béo', desc: 'Dầu ăn và chất béo', color: 'bg-indigo-950/40 text-indigo-400 border-indigo-500/20' },
@@ -2201,6 +2184,48 @@ export default function TargetAnalysis({
     };
   });
 
+  const detailSectorChoices = sectorRows.map(row => ({
+    value: `sector:${row.category}`,
+    category: row.category,
+    label: row.category,
+  }));
+  const detailProductChoices = [
+    ...getProductGroupsData().map(group => ({ value: `group:CLF:${group.name}`, sector: 'CLF' as const, name: group.name })),
+    ...getMccGroupsData().map(group => ({ value: `group:MCC:${group.name}`, sector: 'MCC' as const, name: group.name })),
+    ...getNdfcGroupsData().map(group => ({ value: `group:NDFC:${group.name}`, sector: 'NDFC' as const, name: group.name })),
+  ];
+  const selectedDetailChoice = (() => {
+    if (selectedTargetDetail?.sectorKey) {
+      const exact = detailSectorChoices.find(c => c.category === selectedTargetDetail.sectorKey);
+      if (exact) return exact.value;
+      const normalized = detailSectorChoices.find(
+        c => c.category.trim().toLowerCase() === selectedTargetDetail.sectorKey!.trim().toLowerCase()
+      );
+      if (normalized) return normalized.value;
+    }
+    if (selectedTargetDetail?.sector && selectedTargetDetail.groupName) {
+      const exact = detailProductChoices.find(
+        c => c.sector === selectedTargetDetail.sector && c.name === selectedTargetDetail.groupName
+      );
+      if (exact) return exact.value;
+      const cleanTarget = selectedTargetDetail.groupName.replace(/^\d+[\.\-\s]+\s*/, '').trim().toLowerCase();
+      const normalized = detailProductChoices.find(
+        c => c.sector === selectedTargetDetail.sector && c.name.replace(/^\d+[\.\-\s]+\s*/, '').trim().toLowerCase() === cleanTarget
+      );
+      if (normalized) return normalized.value;
+    }
+    return '';
+  })();
+  const handleDetailChoiceChange = (value: string) => {
+    const sectorChoice = detailSectorChoices.find(choice => choice.value === value);
+    if (sectorChoice) {
+      handleOpenSectorTargetDetail(sectorChoice.category);
+      return;
+    }
+    const productChoice = detailProductChoices.find(choice => choice.value === value);
+    if (productChoice) handleOpenSubgroupTargetDetail(productChoice.name, productChoice.sector);
+  };
+
   const formatNumber = (num: number) => {
     return num !== undefined && num !== null ? num.toLocaleString('vi-VN') : '0';
   };
@@ -2247,63 +2272,47 @@ export default function TargetAnalysis({
   }, [clfDetailedRows, mccDetailedRows, ndfcDetailedRows, cyclePercentage, employeeNameFilter]);
 
   return (
-    <div id="target-analysis-card" className="bg-white rounded-2xl border border-slate-200 shadow-xs p-2 sm:p-4 md:p-5 mb-4 sm:mb-6">
-      <div className="flex flex-col gap-2 sm:gap-4 mb-2.5 sm:mb-4 border-b border-slate-200 pb-2.5 sm:pb-4">
-        {/* Top Header Row: Desktop shows Title + EmployeeSelect; Mobile stays compact without duplicate EmployeeSelect (bottom quick-filter handles it) */}
-        <div className="hidden md:flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4">
-          <div className="flex items-center justify-between gap-2.5 w-full lg:w-auto">
-            <h3 className="text-base font-black uppercase tracking-wider flex items-center gap-2 text-emerald-800">
-              <TrendingUp className="w-5 h-5 text-emerald-600 shrink-0" />
-              <span>Số Bán</span>
-            </h3>
-          </div>
+    <div id="target-analysis-card" className={`bg-white rounded-2xl border p-2 sm:p-4 md:p-5 mb-4 sm:mb-6 ${isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_14px_rgba(217,182,111,0.1)]' : 'border-slate-200 shadow-xs'}`}>
+      <div
+        className={`flex flex-col gap-2 sm:gap-4 mb-2.5 pb-2.5 border-b ${isTetTheme ? 'border-[#F0E3DB]' : 'border-slate-200'} ${
+          salesSubTab === 'tiendo'
+            ? 'sm:mb-4 sm:pb-4'
+            : 'md:hidden'
+        }`}
+      >
 
-          <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-auto w-full lg:w-auto justify-between lg:justify-end">
-            {/* Top Employee Filter (Desktop only; Mobile uses thumb quick-filter pill) */}
-            {!isEmployeeView && onSelectEmployee && (
-              <div className="shrink-0 w-full sm:w-auto">
-                <EmployeeSelect
-                  selectedEmployeeName={employeeNameFilter}
-                  onSelectEmployee={onSelectEmployee}
-                  availableEmployees={availableEmployees || []}
-                  isEmployeeView={isEmployeeView}
-                />
-              </div>
-            )}
-          </div>
-        </div>
 
         {/* MOBILE VIEW: Unified 1-Card Sales Header + Cycle Progress (Compact & No Duplicate Filter) */}
         <div className="block md:hidden w-full">
-          <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs px-2.5 py-2 w-full space-y-1.5">
+          <div className={`relative overflow-hidden rounded-xl border shadow-2xs px-2.5 py-2 w-full space-y-1.5 ${isTetTheme ? 'bg-[#FFF3EC]/70 border-[#D9B66F]/55' : 'bg-white border-slate-200/90'}`}>
             {/* Row 1: SỐ BÁN • CHU KỲ 8 [██████████░░] 97% */}
-            <div className="flex items-center gap-2 w-full">
+            <div className="flex items-center gap-2 w-full relative z-10">
               <div className="flex items-center gap-1 shrink-0">
-                <TrendingUp className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                {isTetTheme ? <TetMiniLanternSVG className="w-3.5 h-4 shrink-0" /> : <TrendingUp className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
                 <span className="font-black text-xs uppercase tracking-tight text-emerald-900 whitespace-nowrap">
-                  {getCycleNameFromStartDate(cycleStartDate).toUpperCase()}
+                  {getCycleNameFromStartDate(cycleStartDate, cycleEndDate).toUpperCase()}
                 </span>
               </div>
 
               {/* Progress Bar */}
-              <div className="flex-1 bg-slate-200 h-2 rounded-full overflow-hidden border border-slate-300/60 min-w-[56px]">
+              <div className={`flex-1 h-2 rounded-full overflow-hidden border min-w-[56px] ${isTetTheme ? 'bg-white border-[#D9B66F]/45' : 'bg-slate-200 border-slate-300/60'}`}>
                 <div 
-                  className="h-full bg-emerald-500 rounded-full transition-all duration-500" 
+                  className="h-full bg-[#078D68] rounded-full transition-all duration-500" 
                   style={{ width: `${Math.min(100, Math.max(0, cyclePercentage))}%` }}
                 />
               </div>
 
               {/* Progress % on the right */}
-              <span className="font-black text-xs text-emerald-700 font-mono shrink-0 whitespace-nowrap">
+              <span className="font-black text-xs text-[#078D68] font-mono shrink-0 whitespace-nowrap">
                 {Math.round(cyclePercentage)}%
               </span>
             </div>
 
             {/* Row 2: Số ngày làm việc còn lại | Tiến độ ngày X/Y */}
-            <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-100/90">
+            <div className={`flex items-center justify-between text-[11px] pt-1 border-t relative z-10 ${isTetTheme ? 'border-[#D9B66F]/30' : 'border-slate-100/90'}`}>
               <div className="flex items-center gap-1">
                 <span className="text-slate-500 font-medium">Còn:</span>
-                <span className="font-extrabold text-emerald-800 font-mono tabular-nums">
+                <span className="font-extrabold text-[#078D68] font-mono tabular-nums">
                   {remainingDays} ngày làm việc
                 </span>
               </div>
@@ -2316,18 +2325,23 @@ export default function TargetAnalysis({
           </div>
         </div>
 
-        {/* DESKTOP VIEW: Cycle Summary Panel (md and above) */}
-        <div className="hidden md:flex p-4 rounded-xl bg-slate-50/70 border border-slate-200 flex-col md:flex-row md:items-center justify-between gap-5 relative overflow-visible">
-          
+        {/* DESKTOP VIEW: Cycle Summary Panel (md and above, shown only in Tiến Độ Số Bán) */}
+        {salesSubTab === 'tiendo' && (
+        <div className={`hidden md:flex p-4 rounded-xl border flex-col md:flex-row md:items-center justify-between gap-5 relative overflow-hidden ${isTetTheme ? 'bg-[#FFF3EC]/75 border-[#D9B66F]/55' : 'bg-slate-50/70 border-slate-200'}`}>
+          {isTetTheme && (
+            <div className="pointer-events-none absolute -top-1 -right-1 opacity-55">
+              <TetCornerBlossomSVG className="w-14 h-14" />
+            </div>
+          )}
           {/* Left Col: Cycle Indicator */}
           <div className="flex items-center gap-3.5 shrink-0 z-10">
-            <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-600 shadow-inner">
+            <div className={`p-2.5 rounded-xl border shadow-inner ${isTetTheme ? 'bg-white border-[#D9B66F]/60 text-[#078D68]' : 'bg-emerald-50 border-emerald-100 text-emerald-600'}`}>
               <Calendar className="w-5 h-5 shrink-0" />
             </div>
             <div className="flex flex-col">
-              <span className="text-[10px] text-emerald-600/95 uppercase tracking-widest font-mono font-black">Chu kỳ bán hàng</span>
-              <span className="text-base font-extrabold text-emerald-800 tracking-wide mt-0.5 flex items-center gap-1.5">
-                {getCycleNameFromStartDate(cycleStartDate)}
+              <span className="text-[10px] text-[#078D68] uppercase tracking-widest font-mono font-black">Chu kỳ bán hàng</span>
+              <span className="text-base font-extrabold text-emerald-900 tracking-wide mt-0.5 flex items-center gap-1.5">
+                {getCycleNameFromStartDate(cycleStartDate, cycleEndDate)}
               </span>
             </div>
           </div>
@@ -2359,14 +2373,14 @@ export default function TargetAnalysis({
               <div className="flex items-center justify-between text-[10px] text-emerald-600 uppercase tracking-widest font-mono font-semibold mb-1">
                 <span>Tiến trình chu kỳ</span>
                 <span className="text-emerald-600 font-extrabold font-mono">
-                  {Math.round(Math.min(100, Math.max(0, (currentDayInCycle / totalDaysInCycle) * 100)))}%
+                  {cyclePercentage}%
                 </span>
               </div>
               <div className="flex items-center gap-3">
                 <div className="h-2 bg-emerald-50/60 rounded-full flex-1 overflow-hidden border border-emerald-100/55">
                   <div 
                     className="h-full bg-emerald-600 rounded-full transition-[width] duration-500" 
-                    style={{ width: `${Math.min(100, Math.max(0, (currentDayInCycle / totalDaysInCycle) * 100))}%` }}
+                    style={{ width: `${cyclePercentage}%` }}
                   />
                 </div>
                 <div className="text-xs font-bold text-emerald-700 font-mono whitespace-nowrap shrink-0">
@@ -2374,19 +2388,31 @@ export default function TargetAnalysis({
                 </div>
               </div>
             </div>
+
+            {canEditCycle && onOpenCycleModal && (
+              <button
+                type="button"
+                onClick={onOpenCycleModal}
+                className="h-9 px-3 rounded-xl border border-emerald-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 text-xs font-bold text-emerald-800 inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 shadow-2xs"
+                title="Cài đặt ngày bắt đầu & kết thúc chu kỳ (Giám Sát)"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Cài đặt chu kỳ</span>
+              </button>
+            )}
           </div>
         </div>
+        )}
       </div>
 
       {salesSubTab === 'tiendo' ? (
         <>
 
           <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 mb-3 sm:mb-4">
-            {/* Title + Slow Progress Badge */}
+            {/* Title (mobile only) + Slow Progress Badge */}
             <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-              <h3 className="text-sm sm:text-lg lg:text-2xl font-bold text-slate-900 uppercase tracking-wider truncate">
-                <span className="sm:hidden">Tiến Độ Ngành Hàng</span>
-                <span className="hidden sm:inline">Tiến Độ Số Bán Các Ngành Hàng</span>
+              <h3 className="sm:hidden text-sm font-bold text-slate-900 uppercase tracking-wider truncate">
+                Tiến Độ Ngành Hàng
               </h3>
 
               {/* Biểu tượng cảnh báo chậm tiến độ nằm gọn trong phần tiêu đề */}
@@ -2435,25 +2461,13 @@ export default function TargetAnalysis({
                   )}
                 </button>
               )}
-
-              {/* Nút Gửi Zalo đồng bộ (chỉ 1 nút duy nhất) */}
-              {onOpenZaloShare && (
-                <button
-                  type="button"
-                  onClick={() => onOpenZaloShare()}
-                  className="min-h-[36px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 sm:py-2 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1 transition-all cursor-pointer shrink-0 active:scale-95 whitespace-nowrap"
-                  title="Gửi báo cáo qua Zalo"
-                >
-                  <ZaloIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 shrink-0" />
-                  <span>Gửi Zalo</span>
-                </button>
-              )}
             </div>
           </div>
 
         {/* Desktop Table View */}
-        <div className="hidden md:block overflow-auto max-h-[calc(100vh-140px)] bg-white rounded-xl p-1 shadow-md border border-slate-200 relative">
-          <table className="w-full text-left border-collapse table-fixed min-w-[950px] border border-slate-200 bg-white">
+        <div className={`hidden md:block overflow-x-auto overflow-y-hidden bg-white rounded-xl p-1 border relative ${isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_12px_rgba(217,182,111,0.1)]' : 'shadow-md border-slate-200'}`}>
+          <style>{'.sales-progress-presentation-table col:first-child{width:18% !important}.sales-progress-presentation-table col:nth-child(n+2):not(:last-child){width:11% !important}.sales-progress-presentation-table col:last-child{width:56px !important}.sales-progress-presentation-table thead th:nth-child(n+3):not(:last-child){display:none}.sales-progress-presentation-table .sales-progress-row > td:nth-child(n+3):not(:last-child){display:none}.sales-progress-presentation-table .sales-progress-row > td:last-child{width:56px;padding-left:8px;padding-right:8px}.sales-progress-employee-table col:first-child{width:22% !important}.sales-progress-employee-table col:nth-child(n+2){width:auto !important}.sales-progress-employee-table thead th:nth-child(n+3){display:none}.sales-progress-employee-table .sales-progress-row > td:nth-child(n+3){display:none}'}</style>
+          <table className={"app-data-table w-full text-left border-collapse table-fixed border border-slate-200 bg-white " + (isEmployeeView ? 'sales-progress-employee-table' : 'sales-progress-presentation-table')}>
             <colgroup>
               {isEmployeeView ? (
                 <>
@@ -2480,21 +2494,21 @@ export default function TargetAnalysis({
                 </>
               )}
             </colgroup>
-            <thead className="sticky top-0 z-20 bg-white shadow-xs">
-              <tr className="border-b border-slate-200 text-emerald-700 text-[13px] md:text-base lg:text-lg font-bold tracking-wider bg-white">
-                <th className="sticky top-0 z-20 py-2.5 px-3 text-center uppercase border border-slate-200 bg-white shadow-2xs">NGÀNH HÀNG</th>
-                <th className="sticky top-0 z-20 py-2.5 px-3 text-center uppercase border border-slate-200 bg-white shadow-2xs">HOÀN THÀNH</th>
-                <th className="sticky top-0 z-20 py-2.5 px-3 text-center uppercase border border-slate-200 bg-white shadow-2xs">CHỈ TIÊU</th>
-                <th className="sticky top-0 z-20 py-2.5 px-3 text-center uppercase border border-slate-200 bg-white shadow-2xs">SỐ BÁN</th>
-                <th className="sticky top-0 z-20 py-2.5 px-3 text-center uppercase border border-slate-200 bg-white shadow-2xs">CÒN THIẾU</th>
-                <th className="sticky top-0 z-20 py-2 px-3 text-center uppercase leading-tight border border-slate-200 bg-white shadow-2xs">SỐ THÙNG<br />CẦN BÁN</th>
-                <th className="sticky top-0 z-20 py-2.5 px-3 text-center uppercase border border-slate-200 bg-white shadow-2xs">KHMH</th>
-                {!isEmployeeView && showComparisonCols && <th className="sticky top-0 z-20 py-2 px-3 text-center uppercase leading-tight border border-slate-200 bg-white shadow-2xs">CÙNG KỲ<br />NĂM NGOÁI</th>}
-                {!isEmployeeView && showComparisonCols && <th className="sticky top-0 z-20 py-2 px-3 text-center uppercase leading-tight border border-slate-200 bg-white shadow-2xs">TĂNG TRƯỞNG<br />CÙNG KỲ</th>}
-                {!isEmployeeView && <th className="sticky top-0 z-20 py-2.5 px-3 text-center uppercase border border-slate-200 bg-white shadow-2xs">THAO TÁC</th>}
+            <thead className="hidden md:table-header-group sticky top-0 z-20 bg-slate-50">
+              <tr className="border-b border-slate-200 text-slate-700 text-[13px] md:text-sm lg:text-base font-bold bg-slate-50">
+                <th className="sticky top-0 z-20 py-3 px-2.5 text-center border border-slate-200 bg-slate-50">Ngành Hàng</th>
+                <th className="sticky top-0 z-20 py-3 px-2.5 text-center border border-slate-200 bg-slate-50" colSpan={isEmployeeView ? 4 : (showComparisonCols ? 8 : 6)}>Tiến Độ Thực Hiện</th>
+                <th className="sticky top-0 z-20 py-3 px-2.5 text-center border border-slate-200 bg-slate-50">Chỉ Tiêu</th>
+                <th className="sticky top-0 z-20 py-3 px-2.5 text-center border border-slate-200 bg-slate-50">Số Bán</th>
+                <th className="sticky top-0 z-20 py-3 px-2.5 text-center border border-slate-200 bg-slate-50">Còn Thiếu</th>
+                <th className="sticky top-0 z-20 py-2.5 px-2.5 text-center leading-tight border border-slate-200 bg-slate-50">Số Thùng<br />Cần Bán</th>
+                <th className="sticky top-0 z-20 py-3 px-2.5 text-center border border-slate-200 bg-slate-50">KHMH</th>
+                {!isEmployeeView && showComparisonCols && <th className="sticky top-0 z-20 py-2.5 px-2.5 text-center leading-tight border border-slate-200 bg-slate-50">Cùng Kỳ<br />Năm Ngoái</th>}
+                {!isEmployeeView && showComparisonCols && <th className="sticky top-0 z-20 py-2.5 px-2.5 text-center leading-tight border border-slate-200 bg-slate-50">Tăng Trưởng<br />Cùng Kỳ</th>}
+                {!isEmployeeView && <th className="sticky top-0 z-20 py-3 px-2.5 text-center border border-slate-200 bg-slate-50"></th>}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200 text-sm md:text-lg lg:text-xl text-slate-700 bg-white">
+            <tbody className="divide-y divide-slate-200 text-xs md:text-[13px] lg:text-sm text-slate-700 bg-white">
               {sectorRows.map((row) => {
                 const isOver = row.completionRate >= 100;
                 const conThieu = row.target - row.actual;
@@ -2549,9 +2563,9 @@ export default function TargetAnalysis({
                     <tr 
                       key={row.category} 
                       onClick={handleToggle}
-                      className="transition-all duration-200 select-none cursor-pointer bg-white hover:bg-emerald-50/40 align-top"
+                      className="sales-progress-row transition-all duration-200 select-none cursor-pointer bg-white hover:bg-emerald-50/40 align-top"
                     >
-                      <td className="py-2.5 px-3 align-top text-center border border-slate-200">
+                      <td className="py-2.5 px-3 align-middle text-center border border-slate-200">
                         <div className="flex items-center justify-center">
                           <button
                             type="button"
@@ -2560,55 +2574,58 @@ export default function TargetAnalysis({
                               handleToggle();
                             }}
                             disabled={!isClickable}
+                            aria-expanded={isClickable ? isExpanded : undefined}
                             title={isClickable ? (isExpanded ? "Thu gọn nhóm sản phẩm" : "Xem các nhóm sản phẩm") : undefined}
-                            className={`w-full max-w-[210px] min-h-[30px] md:min-h-[38px] h-auto px-2.5 py-1 rounded text-[13px] md:text-base lg:text-lg font-black font-mono border transition-all flex items-center justify-between gap-1.5 ${
+                            className={`relative w-full max-w-[210px] min-h-[30px] md:min-h-[38px] h-auto px-2.5 py-1 text-xs md:text-[13px] lg:text-sm font-semibold font-mono transition-colors flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-1 ${
                               !isClickable 
-                                ? 'bg-[#e6f4ea] text-[#137333] border-transparent cursor-default' 
+                                ? 'text-slate-700 cursor-default' 
                                 : isExpanded 
-                                  ? 'bg-emerald-700 text-white border-emerald-800 shadow-xs cursor-pointer' 
-                                  : 'bg-[#e6f4ea] hover:bg-emerald-100 text-[#137333] border-emerald-300 cursor-pointer'
+                                  ? 'text-emerald-800 cursor-pointer' 
+                                  : 'text-slate-800 hover:text-emerald-800 cursor-pointer'
                             }`}
                           >
-                             <span className="text-center flex-1 break-words whitespace-normal leading-tight">{row.category}</span>
+                             <span className="flex-1 text-center break-words whitespace-normal leading-tight">{row.category}</span>
                              {isClickable ? (
-                               isExpanded ? <ChevronDown className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 text-white" /> : <ChevronRight className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 text-emerald-700" />
+                               isExpanded ? <ChevronDown className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 text-emerald-700" /> : <ChevronRight className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 text-emerald-700" />
                              ) : (
-                               <span className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+                               <span className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
                              )}
                           </button>
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 align-top text-center whitespace-nowrap border border-slate-200">
-                        <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
-                          <span
-                            className={`font-bold inline-block text-sm md:text-lg lg:text-xl font-arial ${
-                              row.completionRate >= cyclePercentage 
-                                ? 'text-emerald-600' 
-                                : 'text-rose-600'
-                            }`}
-                          >
-                            {row.completionRate.toFixed(1)}%
-                          </span>
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 align-top text-center font-arial text-sm md:text-lg lg:text-xl font-bold text-slate-700 whitespace-nowrap border border-slate-200">
+              <td colSpan={isEmployeeView ? 4 : (showComparisonCols ? 8 : 6)} className="py-3 px-4 align-middle border border-slate-200">
+                <div className="sales-progress-content w-full space-y-2">
+                  <div className="grid w-full grid-cols-[minmax(0,1.15fr)_minmax(0,1.2fr)_minmax(0,1.15fr)_minmax(0,0.95fr)_minmax(0,0.75fr)] items-center gap-x-2 gap-y-1 text-left text-[13px] md:text-sm lg:text-base leading-tight tabular-nums">
+                    <span className="inline-flex w-full flex-wrap items-baseline justify-start gap-x-1 gap-y-0.5 lg:flex-nowrap lg:whitespace-nowrap"><span className="font-semibold text-slate-500">Chỉ tiêu:</span><span className="font-bold text-slate-900">{formatValue(row.target, row.target > 0 && row.target < 0.5)}</span></span>
+                    <span className="inline-flex w-full flex-wrap items-baseline justify-start gap-x-1 gap-y-0.5 lg:flex-nowrap lg:whitespace-nowrap"><span className="font-semibold text-slate-500">Thực hiện:</span><span className="font-bold text-slate-900">{formatValue(row.actual, row.target > 0 && row.target < 0.5)}</span></span>
+                    <span className="inline-flex w-full flex-wrap items-baseline justify-start gap-x-1 gap-y-0.5 lg:flex-nowrap lg:whitespace-nowrap"><span className="font-semibold text-slate-500">Còn thiếu:</span><span className={"font-bold " + (conThieu > 0 ? "text-rose-700" : "text-emerald-700")}>{formatValue(conThieu, (row.target > 0 && row.target < 0.5) || Math.abs(conThieu) < 0.1)}</span></span>
+                    <span className="inline-flex w-full flex-wrap items-baseline justify-start gap-x-1 gap-y-0.5 lg:flex-nowrap lg:whitespace-nowrap"><span className="font-semibold text-slate-500">Số thùng:</span><span className="font-bold text-slate-900">{soThungCanBan.toLocaleString("vi-VN")}</span></span>
+                    <span className="inline-flex w-full flex-wrap items-baseline justify-start gap-x-1 gap-y-0.5 lg:flex-nowrap lg:whitespace-nowrap"><span className="font-semibold text-slate-500">KHMH:</span><span className="font-bold text-slate-900">{getKHMHCount(row.category, employeeNameFilter).toLocaleString("vi-VN")}</span></span>
+                  </div>
+                  <div className="relative h-8 w-full overflow-hidden rounded-md bg-slate-100 ring-1 ring-inset ring-slate-200" role="img" aria-label={'Tiến độ thực hiện ' + row.completionRate.toFixed(1) + '%'}>
+                    <div className={"absolute inset-y-0 left-0 rounded-md " + (row.completionRate >= cyclePercentage ? 'bg-emerald-600' : 'bg-amber-500')} style={{ width: Math.min(100, Math.max(0, row.completionRate)) + '%' }} />
+                    <span className={"absolute inset-y-0 left-0 z-10 flex items-center justify-center text-sm font-bold tabular-nums " + (row.completionRate < 18 ? 'text-slate-800' : 'text-white')} style={{ width: Math.max(18, Math.min(100, row.completionRate)) + '%' }}>{row.completionRate.toFixed(1)}%</span>
+                  </div>
+                </div>
+              </td>
+                      <td className="py-2.5 px-3 align-top text-center font-arial text-xs md:text-[13px] lg:text-sm font-bold text-slate-700 whitespace-nowrap border border-slate-200">
                         <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
                           {formatValue(row.target, row.target > 0 && row.target < 0.5)}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 align-top text-center font-arial text-sm md:text-lg lg:text-xl font-bold text-emerald-600 whitespace-nowrap border border-slate-200">
+                      <td className="py-2.5 px-3 align-top text-center font-arial text-xs md:text-[13px] lg:text-sm font-bold text-emerald-600 whitespace-nowrap border border-slate-200">
                         <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
                           {formatValue(row.actual, row.target > 0 && row.target < 0.5)}
                         </div>
                       </td>
-                      <td className={`py-2.5 px-3 align-top text-center font-arial text-sm md:text-lg lg:text-xl font-bold whitespace-nowrap border border-slate-200 ${
+                      <td className={`py-2.5 px-3 align-top text-center font-arial text-xs md:text-[13px] lg:text-sm font-bold whitespace-nowrap border border-slate-200 ${
                         conThieu < -0.0001 ? 'text-emerald-600' : conThieu > 0.0001 ? 'text-rose-600' : 'text-slate-500'
                       }`}>
                         <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
                           {formatValue(conThieu, (row.target > 0 && row.target < 0.5) || Math.abs(conThieu) < 0.1)}
                         </div>
                       </td>
-                      <td className={`py-2.5 px-3 align-top text-center font-arial text-sm md:text-lg lg:text-xl font-bold whitespace-nowrap border border-slate-200 ${
+                      <td className={`py-2.5 px-3 align-top text-center font-arial text-xs md:text-[13px] lg:text-sm font-bold whitespace-nowrap border border-slate-200 ${
                         soThungCanBan < 0 ? 'text-emerald-600' : soThungCanBan > 0 ? 'text-amber-600' : 'text-slate-500'
                       }`}>
                         <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
@@ -2617,13 +2634,13 @@ export default function TargetAnalysis({
                       </td>
                       <td className="py-2.5 px-3 align-top text-center whitespace-nowrap border border-slate-200">
                         <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
-                          <span className="font-bold inline-block px-2 py-0.5 rounded text-sm md:text-lg lg:text-xl font-mono bg-[#e0f2fe] text-[#0369a1] border border-sky-500/15">
+                          <span className="font-bold inline-block px-2 py-0.5 rounded text-xs md:text-[13px] lg:text-sm font-mono bg-[#e0f2fe] text-[#0369a1] border border-sky-500/15">
                             {getKHMHCount(row.category, employeeNameFilter)}
                           </span>
                         </div>
                       </td>
                       {!isEmployeeView && showComparisonCols && (
-                        <td className="py-2.5 px-3 align-top text-center font-arial text-sm md:text-lg lg:text-xl font-bold text-slate-700 whitespace-nowrap border border-slate-200">
+                        <td className="py-2.5 px-3 align-top text-center font-arial text-xs md:text-[13px] lg:text-sm font-bold text-slate-700 whitespace-nowrap border border-slate-200">
                           <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
                             {formatValue(scaleCungKy, row.target > 0 && row.target < 0.5)}
                           </div>
@@ -2632,7 +2649,7 @@ export default function TargetAnalysis({
                       {!isEmployeeView && showComparisonCols && (
                         <td className="py-2.5 px-3 align-top text-center whitespace-nowrap border border-slate-200">
                           <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
-                            <span className={`font-bold inline-block text-sm md:text-lg lg:text-xl font-arial ${growthColorClass}`}>
+                            <span className={`font-bold inline-block text-xs md:text-[13px] lg:text-sm font-arial ${growthColorClass}`}>
                               {tangTruongStr}
                             </span>
                           </div>
@@ -2648,11 +2665,11 @@ export default function TargetAnalysis({
                                 e.stopPropagation();
                                 handleOpenSectorTargetDetail(row.category);
                               }}
-                              className="px-3.5 py-1.5 rounded-lg text-xs md:text-sm font-bold border border-slate-200/60 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 hover:border-emerald-600 transition-all inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                              className="px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 hover:border-slate-400 inline-flex items-center gap-1.5 cursor-pointer shadow-none"
                               title="Chi Tiết Thực Hiện Chỉ Tiêu Ngành Hàng"
                             >
-                              <Eye className="w-4 h-4 text-emerald-700" />
-                              <span>Chi Tiết</span>
+                              <Eye className="w-4 h-4 text-slate-500" />
+                              
                             </button>
                           </div>
                         </td>
@@ -2663,16 +2680,16 @@ export default function TargetAnalysis({
                     {isClickable && isExpanded && subInfo && subInfo.data.length > 0 && (
                       <>
                         {/* Hàng Tiêu Đề Nhóm Sản Phẩm */}
-                        <tr key={`subgroup-header-row-${row.category}`} className="bg-indigo-50 border-x border-slate-200">
-                          <td colSpan={isEmployeeView ? 7 : (showComparisonCols ? 10 : 8)} className="py-2 px-3.5 border border-slate-200 bg-indigo-50/90">
-                            <div className="flex items-center justify-between text-indigo-900">
+                        <tr key={`subgroup-header-row-${row.category}`} className="bg-slate-50 border-x border-slate-200">
+                          <td colSpan={isEmployeeView ? 7 : (showComparisonCols ? 10 : 8)} className="py-2 px-3.5 border border-slate-200 bg-slate-50">
+                            <div className="flex items-center justify-between text-slate-800">
                               <div className="flex items-center gap-2">
-                                <span className="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
-                                <span className="text-xs md:text-sm lg:text-base font-black uppercase tracking-wide">
-                                  Các nhóm sản phẩm ngành hàng {row.category} ({subInfo.data.length} nhóm)
+                                
+                                <span className="text-sm font-semibold">
+                                  Các nhóm sản phẩm ngành hàng {row.category}
                                 </span>
                               </div>
-                              <span className="text-[11px] md:text-xs text-indigo-700 bg-indigo-100 px-2.5 py-0.5 rounded-full font-bold border border-indigo-200">
+                              <span className="text-xs text-slate-500">
                                 Nhân viên: {employeeNameFilter}
                               </span>
                             </div>
@@ -2682,13 +2699,13 @@ export default function TargetAnalysis({
                         {/* Các hàng nhóm sản phẩm con - Mỗi nhóm là 1 tr có các td thẳng hàng tuyệt đối với cột cha */}
                         {subInfo.data.map((g, gIdx) => {
                           const isHighlighted = shouldHighlightYellow(g.name);
-                          const isHeaderProduct = g.name.includes('Tổng') || g.name.includes('Lớn') || g.name.includes('Nhỏ');
+                          const isHeaderProduct = false;
 
-                          let rowBgClass = gIdx % 2 === 0 ? 'bg-indigo-50/20' : 'bg-white';
+                          let rowBgClass = gIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40';
                           if (isHighlighted) {
-                            rowBgClass = 'bg-yellow-50 font-bold';
+                            rowBgClass = 'bg-slate-50 font-semibold';
                           } else if (isHeaderProduct) {
-                            rowBgClass = 'bg-indigo-50/60 font-bold';
+                            rowBgClass = 'bg-slate-50 font-semibold';
                           }
 
                           return (
@@ -2697,91 +2714,31 @@ export default function TargetAnalysis({
                               className={`${rowBgClass} hover:bg-indigo-100/40 transition-colors border-b border-slate-200`}
                             >
                               {/* Cột 1: NGÀNH HÀNG -> Nhóm Sản Phẩm Con */}
-                              <td className="py-2 px-3 align-middle border border-slate-200">
-                                <div className="flex items-center gap-2 pl-2 md:pl-4">
-                                  <span className="text-indigo-400 font-mono text-xs select-none">↳</span>
-                                  {isHighlighted ? (
-                                    <span className="w-2 h-2 bg-yellow-400 rounded-full shrink-0"></span>
-                                  ) : isHeaderProduct ? (
-                                    <span className="w-1.5 h-1.5 bg-indigo-600 rounded-full shrink-0"></span>
-                                  ) : (
-                                    <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full shrink-0"></span>
-                                  )}
-                                  <span className={`text-xs md:text-sm lg:text-base leading-snug break-words ${
+                              <td className="py-2 pl-5 pr-3 align-middle border border-slate-200">
+                                <div className="flex items-center justify-start gap-2 w-full text-left">
+                                  <span className={`text-xs md:text-[13px] lg:text-sm leading-snug break-words text-left ${
                                     isHighlighted ? 'text-yellow-900 font-black' : isHeaderProduct ? 'text-indigo-950 font-black' : 'text-slate-800 font-semibold'
                                   }`}>
-                                    {g.name.replace(/^\d+[\.\-\s]+\s*/, '')}
+                                    {g.name.replace(/^\d+[\.\-\s]+\s*/, '').trim()}
                                   </span>
                                 </div>
                               </td>
 
-                              {/* Cột 2: HOÀN THÀNH - Thẳng hàng hoàn toàn */}
-                              <td className="py-2 px-3 align-middle text-center whitespace-nowrap border border-slate-200">
-                                <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
-                                  <span className={`font-bold inline-block text-sm md:text-lg lg:text-xl font-arial ${
-                                    g.completionRate >= cyclePercentage ? 'text-emerald-600' : 'text-rose-600'
-                                  }`}>
-                                    {g.completionRate.toFixed(1)}%
-                                  </span>
-                                </div>
-                              </td>
-
-                              {/* Cột 3: CHỈ TIÊU - Thẳng hàng hoàn toàn */}
-                              <td className="py-2 px-3 align-middle text-center font-arial text-sm md:text-lg lg:text-xl font-bold text-slate-700 whitespace-nowrap border border-slate-200">
-                                <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
-                                  {formatValue(g.target, g.target > 0 && g.target < 0.5)}
-                                </div>
-                              </td>
-
-                              {/* Cột 4: SỐ BÁN - Thẳng hàng hoàn toàn */}
-                              <td className="py-2 px-3 align-middle text-center font-arial text-sm md:text-lg lg:text-xl font-bold text-emerald-600 whitespace-nowrap border border-slate-200">
-                                <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
-                                  {formatValue(g.actual, g.target > 0 && g.target < 0.5)}
-                                </div>
-                              </td>
-
-                              {/* Cột 5: CÒN THIẾU - Thẳng hàng hoàn toàn */}
-                              <td className={`py-2 px-3 align-middle text-center font-arial text-sm md:text-lg lg:text-xl font-bold whitespace-nowrap border border-slate-200 ${
-                                g.conThieu < -0.0001 ? 'text-emerald-600' : g.conThieu > 0.0001 ? 'text-rose-600' : 'text-slate-500'
-                              }`}>
-                                <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
-                                  {formatValue(g.conThieu, (g.target > 0 && g.target < 0.5) || Math.abs(g.conThieu) < 0.1)}
-                                </div>
-                              </td>
-
-                              {/* Cột 6: SỐ THÙNG CẦN BÁN - Thẳng hàng hoàn toàn */}
-                              <td className={`py-2 px-3 align-middle text-center font-arial text-sm md:text-lg lg:text-xl font-bold whitespace-nowrap border border-slate-200 ${
-                                g.soThungCanBan < 0 ? 'text-emerald-600' : g.soThungCanBan > 0 ? 'text-amber-600' : 'text-slate-500'
-                              }`}>
-                                <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
-                                  {g.soThungCanBan !== 0 ? (g.soThungCanBan < 0 ? `-${Math.abs(g.soThungCanBan).toLocaleString('vi-VN')}` : g.soThungCanBan.toLocaleString('vi-VN')) : '0'}
-                                </div>
-                              </td>
-
-                              {/* Cột 7: KHMH - Thẳng hàng hoàn toàn */}
-                              <td className="py-2 px-3 align-middle text-center whitespace-nowrap border border-slate-200">
-                                <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
-                                  <span className="text-slate-400 font-mono text-sm md:text-lg">-</span>
-                                </div>
-                              </td>
-
-                              {/* Cột 8: CÙNG KỲ NĂM NGOÁI (Nếu showComparisonCols) */}
-                              {!isEmployeeView && showComparisonCols && (
-                                <td className="py-2 px-3 align-middle text-center font-arial text-sm md:text-lg lg:text-xl font-bold text-slate-400 whitespace-nowrap border border-slate-200">
-                                  <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
-                                    -
+                              {/* Tiến độ nhóm sản phẩm: đồng nhất với ngành hàng */}
+                              <td colSpan={isEmployeeView ? 4 : (showComparisonCols ? 8 : 6)} className="py-3 px-4 align-middle border border-slate-200">
+                                <div className="sales-progress-content w-full space-y-2">
+                                  <div className="grid w-full grid-cols-[minmax(0,1.15fr)_minmax(0,1.2fr)_minmax(0,1.15fr)_minmax(0,0.95fr)_minmax(0,0.75fr)] items-center gap-x-2 gap-y-1 text-left text-[13px] md:text-sm lg:text-base leading-tight tabular-nums">
+                                    <span className="inline-flex w-full flex-wrap items-baseline justify-start gap-x-1 gap-y-0.5 lg:flex-nowrap lg:whitespace-nowrap"><span className="font-semibold text-slate-500">Chỉ tiêu:</span><span className="font-bold text-slate-900">{formatValue(g.target, g.target > 0 && g.target < 0.5)}</span></span>
+                                    <span className="inline-flex w-full flex-wrap items-baseline justify-start gap-x-1 gap-y-0.5 lg:flex-nowrap lg:whitespace-nowrap"><span className="font-semibold text-slate-500">Thực hiện:</span><span className="font-bold text-slate-900">{formatValue(g.actual, g.target > 0 && g.target < 0.5)}</span></span>
+                                    <span className="inline-flex w-full flex-wrap items-baseline justify-start gap-x-1 gap-y-0.5 lg:flex-nowrap lg:whitespace-nowrap"><span className="font-semibold text-slate-500">Còn thiếu:</span><span className={"font-bold " + (g.conThieu < -0.0001 ? "text-emerald-600" : g.conThieu > 0.0001 ? "text-rose-600" : "text-slate-500")}>{formatValue(g.conThieu, (g.target > 0 && g.target < 0.5) || Math.abs(g.conThieu) < 0.1)}</span></span>
+                                    <span className="inline-flex w-full flex-wrap items-baseline justify-start gap-x-1 gap-y-0.5 lg:flex-nowrap lg:whitespace-nowrap"><span className="font-semibold text-slate-500">Số thùng:</span><span className={"font-bold " + (g.soThungCanBan < 0 ? "text-emerald-600" : g.soThungCanBan > 0 ? "text-amber-600" : "text-slate-900")}>{g.soThungCanBan !== 0 ? (g.soThungCanBan < 0 ? "-" : "") + Math.abs(g.soThungCanBan).toLocaleString("vi-VN") : 0}</span></span>
                                   </div>
-                                </td>
-                              )}
-
-                              {/* Cột 9: TĂNG TRƯỞNG CÙNG KỲ (Nếu showComparisonCols) */}
-                              {!isEmployeeView && showComparisonCols && (
-                                <td className="py-2 px-3 align-middle text-center whitespace-nowrap border border-slate-200">
-                                  <div className="h-[26px] md:h-[34px] lg:h-[38px] flex items-center justify-center">
-                                    <span className="text-slate-400 font-arial text-sm md:text-lg">-</span>
+                                  <div className="relative h-8 w-full overflow-hidden rounded-md bg-slate-100 ring-1 ring-inset ring-slate-200" role="progressbar" aria-label={`Tiến độ ${g.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(Math.max(g.completionRate, 0), 100)}>
+                                    <div className={`absolute inset-y-0 left-0 rounded-md ${g.completionRate >= cyclePercentage ? 'bg-emerald-500' : 'bg-amber-500'}`} style={{ width: `${Math.min(Math.max(g.completionRate, 0), 100)}%` }} />
+                                    <span className={`absolute inset-0 z-10 flex items-center justify-center text-sm font-bold ${g.completionRate >= 50 ? 'text-white' : 'text-slate-700'}`}>{g.completionRate.toFixed(1)}%</span>
                                   </div>
-                                </td>
-                              )}
+                                </div>
+                              </td>
 
                               {/* Cột 10: THAO TÁC - Nút Chi Tiết nhóm sản phẩm con */}
                               {!isEmployeeView && (
@@ -2793,10 +2750,10 @@ export default function TargetAnalysis({
                                         e.stopPropagation();
                                         handleOpenSubgroupTargetDetail(g.name, subInfo.sector);
                                       }}
-                                      className="px-3.5 py-1.5 rounded-lg text-xs md:text-sm font-bold border border-slate-200/60 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 hover:border-emerald-600 transition-all inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                                      className="px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 hover:border-slate-400 inline-flex items-center gap-1.5 cursor-pointer shadow-none"
                                       title="Chi Tiết Thực Hiện Chỉ Tiêu Nhóm Sản Phẩm"
                                     >
-                                      <Eye className="w-4 h-4 text-emerald-700" />
+                                      <Eye className="w-4 h-4 text-slate-500" />
                                       <span>Chi Tiết</span>
                                     </button>
                                   </div>
@@ -2852,8 +2809,8 @@ export default function TargetAnalysis({
                     renderExpandedContent: subInfo && subInfo.data.length > 0 ? () => (
                       <div className="space-y-2 py-1">
                         <div className="flex items-center justify-between px-1">
-                          <span className="text-[11px] font-black uppercase text-indigo-900 tracking-tight">
-                            Các nhóm sản phẩm {row.category} ({subInfo.data.length} nhóm)
+                          <span className="text-sm font-semibold text-slate-800">
+                            Các nhóm sản phẩm ngành hàng {row.category}
                           </span>
                         </div>
                         <MobileSectorTable
@@ -2864,8 +2821,8 @@ export default function TargetAnalysis({
                             completionRate: g.completionRate,
                             conThieu: g.conThieu,
                             soThungCanBan: g.soThungCanBan,
-                            isHighlighted: shouldHighlightYellow(g.name),
-                            isHeader: g.name.includes('Tổng') || g.name.includes('Lớn') || g.name.includes('Nhỏ'),
+                            isHighlighted: false,
+                            isHeader: false,
                             isSmall: g.target > 0 && g.target < 0.5,
                             onDetailClick: !isEmployeeView ? () => handleOpenSubgroupTargetDetail(g.name, subInfo.sector) : undefined,
                           }))}
@@ -2898,34 +2855,34 @@ export default function TargetAnalysis({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setIsSlowProgressModalOpen(false)}
-              className="absolute inset-0 bg-slate-950/75 backdrop-blur-sm"
+              className="absolute inset-0 bg-slate-950/50"
             />
 
             {/* Modal Box */}
             <motion.div
-              initial={{ scale: 0.95, opacity: 0, y: 15 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.95, opacity: 0, y: 15 }}
-              transition={{ type: 'spring', duration: 0.35 }}
-              className="relative w-full max-w-5xl max-h-[92vh] bg-white border border-rose-300 rounded-2xl shadow-2xl overflow-hidden flex flex-col z-10 font-sans"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="relative w-full max-w-5xl max-h-[92vh] bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden flex flex-col z-10 font-sans"
             >
               {/* Modal Header */}
-              <div className="p-3.5 sm:p-5 border-b border-rose-100 bg-rose-50/70 flex items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                  <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-600 shrink-0">
-                    <AlertTriangle className="w-5 h-5 sm:w-6 sm:h-6 text-rose-600" />
+              <div className="p-4 sm:p-5 border-b border-slate-200 bg-white flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-700 shrink-0">
+                    <AlertTriangle className="w-4 h-4 text-amber-700" />
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="text-rose-800 text-sm sm:text-lg lg:text-xl font-black tracking-tight uppercase truncate">
-                        CÁC NGÀNH HÀNG VÀ NHÓM SẢN PHẨM CHẬM TIẾN ĐỘ
+                      <h4 className="text-slate-900 text-base sm:text-lg font-semibold leading-tight">
+                        Tiến độ cần đẩy nhanh
                       </h4>
-                      <span className="text-[10px] sm:text-xs text-rose-700 bg-rose-100/90 border border-rose-200 px-2 py-0.5 rounded-full font-bold shrink-0">
+                      <span className="text-xs text-slate-600 bg-slate-100 border border-slate-200 px-2 py-1 rounded-md font-medium shrink-0">
                         {slowSectors.length} Ngành hàng &bull; {slowProductGroups.length} Nhóm sản phẩm
                       </span>
                     </div>
-                    <p className="text-slate-500 text-[11px] sm:text-xs font-semibold mt-0.5">
-                      Danh sách các mặt hàng có tỷ lệ hoàn thành &lt; <span className="text-emerald-700 font-bold font-mono">{cyclePercentage}%</span> (cần tập trung đẩy nhanh tốc độ bán)
+                    <p className="text-slate-600 text-xs mt-1">
+                      Mốc chu kỳ: <span className="text-emerald-700 font-bold font-mono">{cyclePercentage}%</span>
                     </p>
                   </div>
                 </div>
@@ -2933,7 +2890,7 @@ export default function TargetAnalysis({
                 <button
                   type="button"
                   onClick={() => setIsSlowProgressModalOpen(false)}
-                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-rose-200 bg-white hover:bg-rose-100 text-rose-700 flex items-center justify-center cursor-pointer transition-all shadow-2xs shrink-0"
+                  className="w-9 h-9 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 flex items-center justify-center cursor-pointer transition-colors shrink-0"
                   title="Đóng cửa sổ"
                 >
                   <X className="w-5 h-5" />
@@ -2941,26 +2898,26 @@ export default function TargetAnalysis({
               </div>
 
               {/* Modal Body */}
-              <div className="overflow-y-auto p-3 sm:p-5 space-y-4 max-h-[calc(92vh-130px)]">
+              <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5 space-y-4">
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {/* Column 1: Sectors */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 sm:p-4">
-                    <div className="flex items-center justify-between border-b border-slate-200 pb-2.5 mb-3">
-                      <span className="text-xs sm:text-sm font-black text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
+                  <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4">
+                    <div className="flex items-center justify-between border-b border-slate-200 pb-2 mb-3">
+                      <span className="text-sm font-semibold text-slate-800 flex items-center gap-2">
                         <Layers className="w-4 h-4 text-emerald-600" />
                         Ngành hàng chậm tiến độ ({slowSectors.length})
                       </span>
-                      <span className="text-[10px] text-rose-600 font-bold bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                      <span className="sr-only">
                         Hoàn thành &lt; {cyclePercentage}%
                       </span>
                     </div>
 
                     {slowSectors.length === 0 ? (
-                      <div className="py-8 text-center text-xs sm:text-sm text-emerald-700 font-medium bg-emerald-50/50 rounded-lg border border-emerald-100">
+                      <div className="py-6 text-center text-sm text-slate-600 font-medium bg-slate-50 rounded-lg border border-slate-200">
                         Không có ngành hàng nào chậm tiến độ
                       </div>
                     ) : (
-                      <div className="space-y-3 max-h-[480px] overflow-y-auto pr-1">
+                      <div className="space-y-2">
                         {slowSectors.map((row) => {
                           const deltaPct = cyclePercentage - row.completionRate;
                           const conThieuTons = Math.max(0, row.target - row.actual);
@@ -2969,38 +2926,38 @@ export default function TargetAnalysis({
                           const canBanMoiNgayGapThung = soThungConThieu / remainingDays;
 
                           return (
-                            <div key={row.category} className="bg-white border border-slate-200 rounded-lg p-3 flex flex-col gap-2 hover:border-emerald-300 transition-all shadow-xs">
-                              <div className="flex items-center justify-between text-xs sm:text-sm">
-                                <span className="font-extrabold text-emerald-700 font-mono text-sm sm:text-base">{row.category}</span>
-                                <div className="flex items-center gap-1.5 font-mono text-xs">
+                            <div key={row.category} className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col gap-2">
+                              <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+                                <span className="font-semibold text-emerald-800 font-mono text-sm">{row.category}</span>
+                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-xs tabular-nums">
                                   <span className="text-slate-500">Đạt:</span>
-                                  <span className="font-bold text-rose-600">{row.completionRate.toFixed(1)}%</span>
+                                  <span className="font-semibold text-rose-700 tabular-nums">{row.completionRate.toFixed(1)}%</span>
                                   <span className="text-slate-400">/</span>
-                                  <span className="text-emerald-700">{cyclePercentage}%</span>
-                                  <span className="text-rose-600 text-[11px] font-black">(-{deltaPct.toFixed(1)}%)</span>
+                                  <span className="text-slate-600 font-medium tabular-nums">{cyclePercentage}%</span>
+                                  <span className="text-rose-700 text-xs font-medium tabular-nums">(-{deltaPct.toFixed(1)}%)</span>
                                 </div>
                               </div>
                               
-                              <div className="grid grid-cols-2 gap-y-1.5 gap-x-3 text-xs text-slate-600 mt-0.5 border-t border-slate-100 pt-2">
+                              <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs text-slate-600 border-t border-slate-100 pt-2">
                                 <div className="flex justify-between">
-                                  <span className="text-slate-400">Chỉ tiêu (Tấn):</span>
-                                  <strong className="text-slate-700 font-mono">{formatQuantity(row.target)}</strong>
+                                  <span className="text-slate-600">Chỉ tiêu:</span>
+                                  <strong className="text-slate-800 font-mono tabular-nums">{formatQuantity(row.target)}</strong>
                                 </div>
                                 <div className="flex justify-between">
-                                  <span className="text-slate-400">Thực đạt (Tấn):</span>
-                                  <strong className="text-slate-700 font-mono">{formatQuantity(row.actual)}</strong>
+                                  <span className="text-slate-600">Thực đạt:</span>
+                                  <strong className="text-slate-800 font-mono tabular-nums">{formatQuantity(row.actual)}</strong>
                                 </div>
                                 <div className="flex justify-between">
-                                  <span className="text-slate-400">Tấn còn thiếu:</span>
-                                  <strong className="text-rose-600 font-mono font-bold">{formatQuantity(conThieuTons)}</strong>
+                                  <span className="text-slate-600">Còn thiếu:</span>
+                                  <strong className="text-rose-700 font-mono font-semibold tabular-nums">{formatQuantity(conThieuTons)}</strong>
                                 </div>
                                 <div className="flex justify-between">
-                                  <span className="text-slate-400">Thùng còn thiếu:</span>
-                                  <strong className="text-rose-600 font-mono font-bold">{formatNumber(soThungConThieu)}</strong>
+                                  <span className="text-slate-600">Thùng còn thiếu:</span>
+                                  <strong className="text-rose-700 font-mono font-semibold tabular-nums">{formatNumber(soThungConThieu)}</strong>
                                 </div>
-                                <div className="col-span-2 flex justify-between items-center bg-rose-50/80 border border-rose-100/55 rounded-md px-2.5 py-1.5 text-rose-700 font-bold mt-1">
-                                  <span className="text-[10px] sm:text-[11px] uppercase tracking-wider">Số bán bù GAP:</span>
-                                  <strong className="font-mono text-rose-700 text-xs sm:text-sm">{formatGapNumber(canBanMoiNgayGapThung)} thùng/ngày</strong>
+                                <div className="col-span-2 flex justify-between items-center bg-emerald-50 border border-emerald-100 rounded-lg px-3 py-2 text-slate-700 font-medium mt-1">
+                                  <span className="text-xs text-slate-600 font-medium">Cần bán thêm:</span>
+                                  <strong className="font-mono text-emerald-800 text-sm font-semibold tabular-nums">{formatGapNumber(canBanMoiNgayGapThung)} thùng/ngày</strong>
                                 </div>
                               </div>
                             </div>
@@ -3011,23 +2968,23 @@ export default function TargetAnalysis({
                   </div>
 
                   {/* Column 2: Product Groups */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 sm:p-4">
-                    <div className="flex items-center justify-between border-b border-slate-200 pb-2.5 mb-3">
-                      <span className="text-xs sm:text-sm font-black text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
+                  <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4">
+                    <div className="flex items-center justify-between border-b border-slate-200 pb-2 mb-3">
+                      <span className="text-sm font-semibold text-slate-800 flex items-center gap-2">
                         <ShoppingBag className="w-4 h-4 text-emerald-600" />
                         Nhóm sản phẩm chậm tiến độ ({slowProductGroups.length})
                       </span>
-                      <span className="text-[10px] text-rose-600 font-bold bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                      <span className="sr-only">
                         Hoàn thành &lt; {cyclePercentage}%
                       </span>
                     </div>
 
                     {slowProductGroups.length === 0 ? (
-                      <div className="py-8 text-center text-xs sm:text-sm text-emerald-700 font-medium bg-emerald-50/50 rounded-lg border border-emerald-100">
+                      <div className="py-6 text-center text-sm text-slate-600 font-medium bg-slate-50 rounded-lg border border-slate-200">
                         Không có nhóm sản phẩm nào chậm tiến độ
                       </div>
                     ) : (
-                      <div className="space-y-3 max-h-[480px] overflow-y-auto pr-1">
+                      <div className="space-y-2">
                         {slowProductGroups.map((g) => {
                           const deltaPct = cyclePercentage - g.completionRate;
                           const conThieu = Math.max(0, g.target - g.actual);
@@ -3035,41 +2992,41 @@ export default function TargetAnalysis({
                           const canBanMoiNgayGapThung = soThungCanBan / remainingDays;
 
                           return (
-                            <div key={g.name} className="bg-white border border-slate-200 rounded-lg p-3 flex flex-col gap-2 hover:border-emerald-300 transition-all shadow-xs">
-                              <div className="flex items-center justify-between text-xs sm:text-sm">
+                            <div key={g.name} className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col gap-2">
+                              <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
                                 <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-100 text-emerald-800 text-[10px] font-bold font-mono shrink-0">{g.sector}</span>
+                                  <span className="text-xs text-emerald-800 font-medium shrink-0">{g.sector}</span>
                                   <span className="font-bold text-slate-800 break-words leading-tight" title={g.name}>{g.name}</span>
                                 </div>
-                                <div className="flex items-center gap-1.5 font-mono text-xs">
+                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-xs tabular-nums">
                                   <span className="text-slate-500">Đạt:</span>
-                                  <span className="font-bold text-rose-600">{g.completionRate.toFixed(1)}%</span>
+                                  <span className="font-semibold text-rose-700 tabular-nums">{g.completionRate.toFixed(1)}%</span>
                                   <span className="text-slate-400">/</span>
-                                  <span className="text-emerald-700">{cyclePercentage}%</span>
-                                  <span className="text-rose-600 text-[11px] font-black">(-{deltaPct.toFixed(1)}%)</span>
+                                  <span className="text-slate-600 font-medium tabular-nums">{cyclePercentage}%</span>
+                                  <span className="text-rose-700 text-xs font-medium tabular-nums">(-{deltaPct.toFixed(1)}%)</span>
                                 </div>
                               </div>
                               
-                              <div className="grid grid-cols-2 gap-y-1.5 gap-x-3 text-xs text-slate-600 mt-0.5 border-t border-slate-100 pt-2">
+                              <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs text-slate-600 border-t border-slate-100 pt-2">
                                 <div className="flex justify-between">
-                                  <span className="text-slate-400">Chỉ tiêu (Tấn):</span>
-                                  <strong className="text-slate-700 font-mono">{formatQuantity(g.target)}</strong>
+                                  <span className="text-slate-600">Chỉ tiêu:</span>
+                                  <strong className="text-slate-800 font-mono tabular-nums">{formatQuantity(g.target)}</strong>
                                 </div>
                                 <div className="flex justify-between">
-                                  <span className="text-slate-400">Thực đạt (Tấn):</span>
-                                  <strong className="text-slate-700 font-mono">{formatQuantity(g.actual)}</strong>
+                                  <span className="text-slate-600">Thực đạt:</span>
+                                  <strong className="text-slate-800 font-mono tabular-nums">{formatQuantity(g.actual)}</strong>
                                 </div>
                                 <div className="flex justify-between">
-                                  <span className="text-slate-400">Tấn còn thiếu:</span>
-                                  <strong className="text-rose-600 font-mono font-bold">{formatQuantity(conThieu)}</strong>
+                                  <span className="text-slate-600">Còn thiếu:</span>
+                                  <strong className="text-rose-700 font-mono font-semibold tabular-nums">{formatQuantity(conThieu)}</strong>
                                 </div>
                                 <div className="flex justify-between">
-                                  <span className="text-slate-400">Thùng còn thiếu:</span>
-                                  <strong className="text-rose-600 font-mono font-bold">{formatNumber(soThungCanBan)}</strong>
+                                  <span className="text-slate-600">Thùng còn thiếu:</span>
+                                  <strong className="text-rose-700 font-mono font-semibold tabular-nums">{formatNumber(soThungCanBan)}</strong>
                                 </div>
-                                <div className="col-span-2 flex justify-between items-center bg-rose-50/80 border border-rose-100/55 rounded-md px-2.5 py-1.5 text-rose-700 font-bold mt-1">
-                                  <span className="text-[10px] sm:text-[11px] uppercase tracking-wider">Số bán bù GAP:</span>
-                                  <strong className="font-mono text-rose-700 text-xs sm:text-sm">{formatGapNumber(canBanMoiNgayGapThung)} thùng/ngày</strong>
+                                <div className="col-span-2 flex justify-between items-center bg-emerald-50 border border-emerald-100 rounded-lg px-3 py-2 text-slate-700 font-medium mt-1">
+                                  <span className="text-xs text-slate-600 font-medium">Cần bán thêm:</span>
+                                  <strong className="font-mono text-emerald-800 text-sm font-semibold tabular-nums">{formatGapNumber(canBanMoiNgayGapThung)} thùng/ngày</strong>
                                 </div>
                               </div>
                             </div>
@@ -3082,11 +3039,11 @@ export default function TargetAnalysis({
               </div>
 
               {/* Modal Footer */}
-              <div className="p-3 sm:p-4 border-t border-slate-200 bg-slate-50 flex justify-end shrink-0">
+              <div className="hidden">
                 <button
                   type="button"
                   onClick={() => setIsSlowProgressModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-200 hover:bg-slate-300 text-slate-700 cursor-pointer transition-all active:scale-95 shadow-xs"
+                  className="px-4 py-2 rounded-lg text-sm font-medium bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 cursor-pointer transition-colors active:scale-[0.98]"
                 >
                   Đóng
                 </button>
@@ -3111,51 +3068,52 @@ export default function TargetAnalysis({
                 className="w-full h-full max-w-full bg-white rounded-none md:rounded-xl shadow-2xl border-0 md:border md:border-slate-300 flex flex-col overflow-hidden font-sans"
               >
                 {/* Clean Presentation Header: Pure white background, high contrast */}
-                <div className="px-3 md:px-6 py-3 md:py-3.5 bg-white border-b-2 border-slate-200 text-slate-900 flex items-center justify-between gap-3 shrink-0 shadow-xs">
-                  <div className="flex items-center gap-3 md:gap-4 min-w-0">
+                <div className="px-3 md:px-6 py-2.5 md:py-3.5 bg-white border-b-2 border-slate-200 text-slate-900 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0 shadow-xs">
+                  <div className="flex items-center gap-3 md:gap-4 min-w-0 flex-1 md:flex-initial">
                     <div className="w-9 h-9 md:w-11 md:h-11 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs shrink-0">
                       <Award className="w-5 h-5 md:w-6 md:h-6 text-white" />
                     </div>
-                    <div className="min-w-0 flex items-center gap-2 md:gap-3 flex-wrap">
-                      <div className="flex items-center gap-1.5">
-                        <span className="hidden sm:inline-block px-2.5 py-1 rounded bg-slate-100 text-slate-700 text-xs md:text-sm font-black uppercase tracking-wider border border-slate-300">
-                          HỌP & TRÌNH CHIẾU
-                        </span>
-                        <h4 className="text-slate-900 text-base sm:text-lg md:text-xl lg:text-2xl font-black tracking-tight uppercase truncate">
-                          CHỈ TIÊU NV:
-                        </h4>
-                      </div>
-                      <span className="text-emerald-700 font-black text-base sm:text-lg md:text-xl lg:text-2xl truncate">
-                        {selectedTargetDetail.title.replace(/^\d+[\.\-\s]+\s*/, '')}
-                      </span>
-                      <div className="text-xs md:text-sm bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-md px-3 py-0.5 font-bold flex items-center gap-2 shadow-2xs shrink-0">
-                        <span>Tiến độ TG: <strong className="font-mono font-black text-emerald-900 text-sm md:text-base">{cyclePercentage}%</strong></span>
+                    <div className="min-w-0 flex-1 md:flex-initial flex flex-col items-start gap-1">
+                      <h4 className="text-slate-900 text-sm sm:text-base lg:text-lg font-bold tracking-tight truncate max-w-full">
+                        {selectedTargetDetail.sectorKey
+                          ? `Ngành hàng · ${selectedTargetDetail.sectorKey}`
+                          : `Nhóm sản phẩm · ${(selectedTargetDetail.groupName || '').replace(/^\d+[\.\-\s]+\s*/, '')}`}
+                      </h4>
+                      <div className="w-full max-w-[230px] sm:w-56 md:w-64">
+                        <div className="flex items-center justify-between gap-1.5 text-[10px] md:text-xs leading-tight tabular-nums">
+                          <span className="font-semibold text-slate-600 whitespace-nowrap">Tiến độ chu kỳ</span>
+                          <span className="font-semibold text-slate-700 whitespace-nowrap">{currentDayInCycle}/{totalDaysInCycle} ngày</span>
+                          <span className="font-extrabold text-emerald-700 whitespace-nowrap">{Math.round(cyclePercentage)}%</span>
+                        </div>
+                        <div className="mt-1 h-1.5 md:h-2 w-full overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label={"Tiến độ chu kỳ " + Math.round(cyclePercentage) + "%"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.max(0, cyclePercentage))}>
+                          <div className="h-full rounded-full bg-emerald-600 transition-[width] duration-500" style={{ width: `${Math.min(100, Math.max(0, cyclePercentage))}%` }} />
+                        </div>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 md:gap-2.5 shrink-0">
-                    {/* Fast employee search */}
-                    <div className="relative w-36 sm:w-48 md:w-64">
-                      <Search className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
-                      <input
-                        type="text"
-                        value={modalSearchTerm}
-                        onChange={(e) => setModalSearchTerm(e.target.value)}
-                        placeholder="Tìm nhân viên..."
-                        className="w-full bg-slate-50 text-slate-900 rounded-lg border border-slate-300 py-2 pl-9 pr-7 text-xs md:text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white font-medium shadow-2xs"
-                      />
-                      {modalSearchTerm && (
-                        <button
-                          type="button"
-                          onClick={() => setModalSearchTerm('')}
-                          aria-label="Xóa tìm kiếm"
-                          className="absolute right-2.5 top-2.5 text-slate-400 hover:text-rose-500 cursor-pointer flex items-center justify-center"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
+                  {/* Desktop Action Controls (hidden on mobile — moved to bottom bar on mobile) */}
+                  <div data-capture-hide="true" className="hidden md:flex items-center flex-wrap justify-end gap-2 md:gap-2.5 shrink-0 max-w-full">
+                    <label htmlFor="target-detail-category-select" className="sr-only">Chuyển ngành hàng / nhóm sản phẩm</label>
+                    <select
+                      id="target-detail-category-select"
+                      aria-label="Chuyển ngành hàng hoặc nhóm sản phẩm"
+                      title="Chuyển ngành hàng hoặc nhóm sản phẩm"
+                      value={selectedDetailChoice}
+                      onChange={(e) => handleDetailChoiceChange(e.target.value)}
+                      className="app-control min-h-[40px] w-32 sm:w-44 lg:w-52 text-xs sm:text-sm font-semibold"
+                    >
+                      <optgroup label="Ngành hàng">
+                        {detailSectorChoices.map(choice => (
+                          <option key={choice.value} value={choice.value}>{choice.label}</option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Nhóm sản phẩm">
+                        {detailProductChoices.map(choice => (
+                          <option key={choice.value} value={choice.value}>{choice.name}</option>
+                        ))}
+                      </optgroup>
+                    </select>
 
                     {/* Fullscreen Presentation Mode Button */}
                     <button
@@ -3173,15 +3131,15 @@ export default function TargetAnalysis({
                       type="button"
                       disabled={sharingTargetDetail}
                       onClick={handleShareZaloTargetDetail}
-                      className="px-3 py-1.5 sm:py-2 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-xs disabled:opacity-50 shrink-0"
+                      className="w-10 h-10 md:w-9 md:h-9 bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded-xl flex items-center justify-center transition-all cursor-pointer active:scale-95 shadow-xs disabled:opacity-50 shrink-0"
                       title={`Gửi kết quả ${selectedTargetDetail.title} qua Zalo`}
+                      aria-label={`Gửi kết quả ${selectedTargetDetail.title} qua Zalo`}
                     >
                       {sharingTargetDetail ? (
-                        <RefreshCw className="w-4 h-4 animate-spin text-emerald-600 shrink-0" />
+                        <RefreshCw className="w-4 h-4 animate-spin text-[#0068FF] shrink-0" />
                       ) : (
-                        <ZaloIcon className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <ZaloIcon className="w-5 h-5 shrink-0" />
                       )}
-                      <span>{sharingTargetDetail ? 'Đang tạo...' : 'Gửi Zalo'}</span>
                     </button>
 
                     {/* Close Button */}
@@ -3197,192 +3155,82 @@ export default function TargetAnalysis({
                   </div>
                 </div>
 
-                {/* Meeting KPI Summary Banner: Clean White Background, Large Bold Numbers */}
-                {(() => {
-                  const totalTarget = preparedModalData.reduce((sum, item) => sum + item.target, 0);
-                  const totalActual = preparedModalData.reduce((sum, item) => sum + item.actual, 0);
-                  const totalSoThungCanBan = preparedModalData.reduce((sum, item) => sum + item.soThungCanBan, 0);
-                  const totalConThieu = preparedModalData.reduce((sum, item) => sum + item.conThieu, 0);
-                  const avgCompletion = totalTarget > 0 ? (totalActual / totalTarget) * 100 : 0;
-                  return (
-                    <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-slate-200 bg-white border-b-2 border-slate-200 py-3 md:py-4 px-4 md:px-8 text-center shrink-0">
-                      <div className="flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-3 py-1">
-                        <span className="text-xs md:text-sm lg:text-base text-slate-600 font-extrabold uppercase tracking-wide">Tổng Chỉ Tiêu:</span>
-                        <span className="text-lg md:text-2xl lg:text-3xl font-arial font-black text-slate-900">
-                          {formatValue(totalTarget, totalTarget > 0 && totalTarget < 0.5)}
-                        </span>
-                      </div>
-                      <div className="flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-3 py-1">
-                        <span className="text-xs md:text-sm lg:text-base text-slate-600 font-extrabold uppercase tracking-wide">Tổng Thực Hiện:</span>
-                        <span className="text-lg md:text-2xl lg:text-3xl font-arial font-black text-emerald-700">
-                          {formatValue(totalActual, totalTarget > 0 && totalTarget < 0.5)}
-                        </span>
-                      </div>
-                      <div className="flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-3 py-1">
-                        <span className="text-xs md:text-sm lg:text-base text-slate-600 font-extrabold uppercase tracking-wide">Số Thùng Cần Bán:</span>
-                        <span className={`text-lg md:text-2xl lg:text-3xl font-arial font-black ${totalSoThungCanBan < 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
-                          {totalSoThungCanBan !== 0 ? (totalSoThungCanBan < 0 ? `-${Math.abs(totalSoThungCanBan).toLocaleString('vi-VN')}` : totalSoThungCanBan.toLocaleString('vi-VN')) : '0'}
-                        </span>
-                      </div>
-                      <div className="flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-3 py-1">
-                        <span className="text-xs md:text-sm lg:text-base text-slate-600 font-extrabold uppercase tracking-wide">Hiệu Suất TB:</span>
-                        <span className={`text-lg md:text-2xl lg:text-3xl font-arial font-black ${avgCompletion >= cyclePercentage ? 'text-emerald-700' : 'text-rose-600'}`}>
-                          {avgCompletion.toFixed(1)}%
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })()}
-
                 {/* Big Presentation Data Table Container: Pure White Background Throughout */}
-                <div className="flex-1 min-h-0 flex flex-col p-1 sm:p-2 md:p-3 overflow-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden bg-white">
+                <div data-capture-flow="true" className="flex-1 min-h-0 flex flex-col p-1 sm:p-2 md:p-3 overflow-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden bg-white">
                   {/* Desktop / Big Screen Table View - Tall Rows, Huge Crisp Text & Numbers, Pure White Background */}
-                  <div className="hidden md:flex flex-col flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-lg border-2 border-slate-300 shadow-sm bg-white">
-                    <table className="w-full text-center border-collapse table-fixed border border-slate-300 bg-white">
+                  <div data-capture-flow="true" className="hidden md:flex flex-col flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-lg border-2 border-slate-300 shadow-sm bg-white">
+                    <table className="app-data-table w-full text-center border-collapse table-fixed border border-slate-300 bg-white">
                       <colgroup>
-                        <col className={isBotNgotDetail ? "w-[26%]" : selectedTargetDetail?.sectorKey ? "w-[28%]" : "w-[32%]"} />
-                        <col className={isBotNgotDetail ? "w-[11%]" : selectedTargetDetail?.sectorKey ? "w-[12%]" : "w-[13%]"} />
-                        <col className={isBotNgotDetail ? "w-[11%]" : selectedTargetDetail?.sectorKey ? "w-[12%]" : "w-[13%]"} />
-                        <col className={isBotNgotDetail ? "w-[11%]" : selectedTargetDetail?.sectorKey ? "w-[12%]" : "w-[14%]"} />
-                        <col className={isBotNgotDetail ? "w-[11%]" : selectedTargetDetail?.sectorKey ? "w-[12%]" : "w-[14%]"} />
-                        <col className={isBotNgotDetail ? "w-[13%]" : selectedTargetDetail?.sectorKey ? "w-[12%]" : "w-[14%]"} />
-                        {selectedTargetDetail?.sectorKey ? <col className="w-[12%]" /> : null}
-                        {isBotNgotDetail ? <col className="w-[17%]" /> : null}
+                        <col className="w-[32%]" />
+                        <col />
                       </colgroup>
-                      <thead className="sticky top-0 z-20 bg-white shadow-xs">
-                        <tr className="border-b-2 border-slate-400 text-sm md:text-base lg:text-lg font-black uppercase tracking-wider select-none h-14 md:h-16 bg-white text-slate-900">
-                          <th 
-                            onClick={() => toggleModalSort('name')}
-                            className="py-3 px-3 cursor-pointer hover:bg-slate-100 transition-colors text-center border border-slate-300 bg-white"
-                          >
-                            <div className="flex items-center justify-center gap-1.5">
-                              Nhân Viên <ArrowUpDown className="w-4 h-4 text-slate-500" />
-                            </div>
+                      <thead className="sticky top-0 z-20 bg-slate-50">
+                        <tr className="border-b border-slate-200 text-sm md:text-base lg:text-lg font-bold select-none bg-slate-50 text-slate-700">
+                          <th onClick={() => toggleModalSort('name')} className="py-3 px-3 cursor-pointer hover:bg-slate-100 transition-colors text-center border border-slate-200 bg-slate-50">
+                            <div className="flex items-center justify-center gap-1.5">Nhân Viên <ArrowUpDown className="w-3.5 h-3.5 text-slate-500" /></div>
                           </th>
-                          <th 
-                            onClick={() => toggleModalSort('completionRate')}
-                            className="py-3 px-2 text-center cursor-pointer hover:bg-slate-100 transition-colors border border-slate-300 bg-white"
-                          >
-                            Hoàn thành
+                          <th onClick={() => toggleModalSort('completionRate')} className="py-3 px-3 text-center cursor-pointer hover:bg-slate-100 transition-colors border border-slate-200 bg-slate-50">
+                            <div className="flex items-center justify-center gap-1.5">Tiến Độ Thực Hiện <ArrowUpDown className="w-3.5 h-3.5 text-slate-500" /></div>
                           </th>
-                          <th 
-                            onClick={() => toggleModalSort('target')}
-                            className="py-3 px-2 text-center cursor-pointer hover:bg-slate-100 transition-colors border border-slate-300 bg-white"
-                          >
-                            Chỉ tiêu
-                          </th>
-                          <th 
-                            onClick={() => toggleModalSort('actual')}
-                            className="py-3 px-2 text-center cursor-pointer hover:bg-slate-100 transition-colors border border-slate-300 bg-white"
-                          >
-                            Thực hiện
-                          </th>
-                          <th 
-                            onClick={() => toggleModalSort('conThieu')}
-                            className="py-3 px-2 text-center cursor-pointer hover:bg-slate-100 transition-colors border border-slate-300 bg-white"
-                          >
-                            Còn thiếu
-                          </th>
-                          <th 
-                            onClick={() => toggleModalSort('soThungCanBan')}
-                            className="py-3 px-2 text-center cursor-pointer hover:bg-slate-100 transition-colors border border-slate-300 bg-white"
-                          >
-                            <div className="flex items-center justify-center gap-1">
-                              Số Thùng Cần Bán <ArrowUpDown className="w-4 h-4 text-slate-500 shrink-0" />
-                            </div>
-                          </th>
-                          {selectedTargetDetail?.sectorKey && (
-                            <th className="py-3 px-2 text-center border border-slate-300 bg-white">
-                              KHMH
-                            </th>
-                          )}
-                          {isBotNgotDetail && (
-                            <th 
-                              onClick={() => toggleModalSort('soThungT7')}
-                              className="py-3 px-2 text-center cursor-pointer hover:bg-slate-100 transition-colors border border-slate-300 bg-white"
-                            >
-                              <div className="flex items-center justify-center gap-1">
-                                Số Thùng T7 <ArrowUpDown className="w-4 h-4 text-slate-500 shrink-0" />
-                              </div>
-                            </th>
-                          )}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 bg-white">
                         {sortedModalData.length > 0 ? (
-                          sortedModalData.map((item, idx) => {
+                          <AnimatePresence initial={false}>
+                          {sortedModalData.map((item, idx) => {
                             const isCurrentActive = employeeNameFilter !== 'Tất cả' && item.name.toLowerCase().trim() === employeeNameFilter.toLowerCase().trim();
                             return (
-                              <tr 
-                                key={item.name} 
-                                className={`transition-colors h-14 md:h-16 lg:h-18 bg-white hover:bg-slate-50 ${
-                                  isCurrentActive ? 'bg-blue-50/70 font-black' : ''
-                                }`}
-                              >
-                                <td className="py-2.5 px-3 font-semibold border border-slate-200 text-left bg-white">
+                              <motion.tr
+                                key={item.name}
+                                layout="position"
+                                initial={shouldReduceMotion ? false : { opacity: 0, y: 4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -4 }}
+                                transition={shouldReduceMotion ? { duration: 0 } : { duration: 0.24, ease: 'easeInOut', layout: { duration: 0.45, ease: 'easeInOut' } }}
+                                className={"transition-colors bg-white hover:bg-slate-50 " + (isCurrentActive ? "bg-blue-50/70 font-black" : "")}>
+                                <td className="py-2.5 px-3 align-middle border border-slate-200 text-left bg-white">
                                   <div className="flex items-center justify-start gap-2.5 min-w-0">
-                                    <span className="text-slate-400 font-mono text-sm md:text-base lg:text-lg w-6 text-right shrink-0">
-                                      {(idx + 1).toString().padStart(2, '0')}
-                                    </span>
-                                    <span className="text-slate-900 font-black text-base md:text-xl lg:text-2xl whitespace-nowrap">
-                                      {item.name}
-                                    </span>
-                                    {isCurrentActive && (
-                                      <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded font-bold shrink-0">
-                                        Active
-                                      </span>
-                                    )}
+                                    <span className="text-slate-400 font-mono text-xs md:text-sm w-6 text-right shrink-0">{(idx + 1).toString().padStart(2, '0')}</span>
+                                    <span className="text-slate-900 font-black text-xs md:text-base lg:text-lg">{item.name}</span>
+                                    {isCurrentActive && <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded font-bold shrink-0">Active</span>}
                                   </div>
                                 </td>
-                                <td className="py-2.5 px-2 text-center border border-slate-200 bg-white">
-                                  <span className={`font-arial text-lg md:text-2xl lg:text-3xl font-black ${
-                                    item.completionRate >= cyclePercentage
-                                      ? 'text-emerald-700'
-                                      : 'text-rose-600'
-                                  }`}>
-                                    {item.completionRate.toFixed(1)}%
-                                  </span>
+                                <td className="py-2.5 px-3 align-middle border border-slate-200 bg-white">
+                                  <div className="space-y-1.5">
+                                    <div className={"relative grid w-full items-center gap-x-2 gap-y-1 text-[11px] md:text-[13px] lg:text-sm leading-tight tabular-nums text-left " + (selectedTargetDetail?.sectorKey ? "grid-cols-[minmax(0,1.15fr)_minmax(0,1.2fr)_minmax(0,1.15fr)_minmax(0,0.95fr)_minmax(0,0.75fr)]" : "grid-cols-[minmax(0,1.15fr)_minmax(0,1.2fr)_minmax(0,1.15fr)_minmax(0,0.95fr)]")}>
+                                      <motion.span layout transition={shouldReduceMotion ? { layout: { duration: 0 } } : { layout: { duration: 0.45, ease: 'easeInOut' } }} className="flex w-full items-baseline justify-start gap-1 whitespace-nowrap"><span className="font-semibold text-slate-500">Chỉ tiêu:</span><span className="font-bold text-slate-900">{formatValue(item.target, item.target > 0 && item.target < 0.5)}</span></motion.span>
+                                      <motion.span layout transition={shouldReduceMotion ? { layout: { duration: 0 } } : { layout: { duration: 0.45, ease: 'easeInOut' } }} className="flex w-full items-baseline justify-start gap-1 whitespace-nowrap"><span className="font-semibold text-slate-500">Thực hiện:</span><span className="font-bold text-emerald-700">{formatValue(item.actual, item.target > 0 && item.target < 0.5)}</span></motion.span>
+                                      <motion.span layout transition={shouldReduceMotion ? { layout: { duration: 0 } } : { layout: { duration: 0.45, ease: 'easeInOut' } }} className="flex w-full items-baseline justify-start gap-1 whitespace-nowrap"><span className="font-semibold text-slate-500">Còn thiếu:</span><span className={"font-bold " + (item.conThieu < -0.0001 ? "text-emerald-700" : item.conThieu > 0.0001 ? "text-rose-600" : "text-slate-500")}>{formatValue(item.conThieu, (item.target > 0 && item.target < 0.5) || Math.abs(item.conThieu) < 0.1)}</span></motion.span>
+                                      <motion.span layout transition={shouldReduceMotion ? { layout: { duration: 0 } } : { layout: { duration: 0.45, ease: 'easeInOut' } }} className="flex w-full items-baseline justify-start gap-1 whitespace-nowrap"><span className="font-semibold text-slate-500">Số thùng:</span><span className={"font-bold " + (item.soThungCanBan < 0 ? "text-emerald-700" : item.soThungCanBan > 0 ? "text-amber-700" : "text-slate-700")}>{item.soThungCanBan !== 0 ? (item.soThungCanBan < 0 ? "-" : "") + Math.abs(item.soThungCanBan).toLocaleString("vi-VN") : "0"}</span></motion.span>
+                                      <AnimatePresence initial={false} mode="popLayout">
+                                        {selectedTargetDetail?.sectorKey && (
+                                          <motion.span
+                                            key="employee-khmh"
+                                            layout
+                                            initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.96 }}
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            exit={{ opacity: 0, scale: 0.96 }}
+                                            transition={shouldReduceMotion ? { duration: 0 } : { opacity: { duration: 0.22 }, scale: { duration: 0.26, ease: 'easeInOut' }, layout: { duration: 0.45, ease: 'easeInOut' } }}
+                                            className="flex w-full items-baseline justify-start gap-1 whitespace-nowrap"
+                                          >
+                                            <span className="font-semibold text-slate-500">KHMH:</span>
+                                            <span className="font-bold text-slate-900">{getKHMHCount(selectedTargetDetail.sectorKey, item.name).toLocaleString("vi-VN")}</span>
+                                          </motion.span>
+                                        )}
+                                      </AnimatePresence>
+                                    </div>
+                                    <div className="relative h-5 md:h-7 w-full overflow-hidden rounded-md bg-slate-100 ring-1 ring-inset ring-slate-200" role="progressbar" aria-label={"Tiến độ " + item.name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(Math.max(item.completionRate, 0), 100)}>
+                                      <div className={"absolute inset-y-0 left-0 rounded-md transition-[width] duration-700 ease-in-out motion-reduce:transition-none " + (item.completionRate >= cyclePercentage ? "bg-emerald-600" : "bg-amber-500")} style={{ width: Math.min(100, Math.max(0, item.completionRate)) + '%' }} />
+                                      <span className={"absolute inset-y-0 left-0 z-10 flex items-center justify-center text-xs md:text-sm font-bold tabular-nums transition-[width] duration-700 ease-in-out motion-reduce:transition-none " + (item.completionRate < 18 ? "text-slate-800" : "text-white")} style={{ width: Math.max(18, Math.min(100, item.completionRate)) + '%' }}><AnimatedPercentValue value={item.completionRate} reduceMotion={!!shouldReduceMotion} /></span>
+                                    </div>
+                                  </div>
                                 </td>
-                                <td className="py-2.5 px-2 text-center font-arial text-base md:text-xl lg:text-2xl font-black text-slate-900 border border-slate-200 bg-white">
-                                  {formatValue(item.target, item.target > 0 && item.target < 0.5)}
-                                </td>
-                                <td className="py-2.5 px-2 text-center font-arial text-base md:text-xl lg:text-2xl font-black text-emerald-700 border border-slate-200 bg-white">
-                                  {formatValue(item.actual, item.target > 0 && item.target < 0.5)}
-                                </td>
-                                <td className={`py-2.5 px-2 text-center font-arial text-base md:text-xl lg:text-2xl font-black border border-slate-200 bg-white ${
-                                  item.conThieu < -0.0001 ? 'text-emerald-700' : item.conThieu > 0.0001 ? 'text-rose-600' : 'text-slate-500'
-                                }`}>
-                                  {formatValue(item.conThieu, (item.target > 0 && item.target < 0.5) || Math.abs(item.conThieu) < 0.1)}
-                                </td>
-                                <td className={`py-2.5 px-2 text-center font-arial text-base md:text-xl lg:text-2xl font-black border border-slate-200 bg-white ${
-                                  item.soThungCanBan < 0 ? 'text-emerald-700' : item.soThungCanBan > 0 ? 'text-amber-700' : 'text-slate-500'
-                                }`}>
-                                  {item.soThungCanBan !== 0 ? (item.soThungCanBan < 0 ? `-${Math.abs(item.soThungCanBan).toLocaleString('vi-VN')}` : item.soThungCanBan.toLocaleString('vi-VN')) : '0'}
-                                </td>
-                                {selectedTargetDetail?.sectorKey && (
-                                  <td className="py-2.5 px-2 text-center border border-slate-200 bg-white">
-                                    <span className="font-black inline-block px-3 py-1 rounded text-base md:text-xl lg:text-2xl font-mono bg-sky-50 text-sky-800 border border-sky-300">
-                                      {getKHMHCount(selectedTargetDetail.sectorKey, item.name)}
-                                    </span>
-                                  </td>
-                                )}
-                                {isBotNgotDetail && (
-                                  <td className="py-2.5 px-2 text-center border border-slate-200 font-black text-indigo-700 bg-white text-base md:text-xl lg:text-2xl">
-                                    {item.soThungT7 !== undefined && item.soThungT7 !== null 
-                                      ? item.soThungT7.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) 
-                                      : '0.0'}
-                                  </td>
-                                )}
-                              </tr>
+                              </motion.tr>
                             );
-                          })
+                          })}
+                        </AnimatePresence>
                         ) : (
-                          <tr>
-                            <td colSpan={6 + (selectedTargetDetail?.sectorKey ? 1 : 0) + (isBotNgotDetail ? 1 : 0)} className="py-16 text-center text-slate-500 text-base border border-slate-200 bg-white">
-                              <Info className="w-8 h-8 mx-auto mb-2 text-slate-400" />
-                              <span className="text-slate-500 font-medium text-base">Không tìm thấy dữ liệu nhân viên trùng khớp.</span>
-                            </td>
-                          </tr>
+                          <tr><td colSpan={2} className="py-8 text-center text-slate-500 text-sm border border-slate-200 bg-white">Không tìm thấy dữ liệu nhân viên.</td></tr>
                         )}
                       </tbody>
                       {sortedModalData.length > 0 && (() => {
@@ -3390,171 +3238,183 @@ export default function TargetAnalysis({
                         const totalActual = preparedModalData.reduce((sum, item) => sum + item.actual, 0);
                         const totalSoThungCanBan = preparedModalData.reduce((sum, item) => sum + item.soThungCanBan, 0);
                         const totalConThieu = preparedModalData.reduce((sum, item) => sum + item.conThieu, 0);
-                        const totalSoThungT7 = preparedModalData.reduce((sum, item) => sum + (item.soThungT7 || 0), 0);
                         const avgCompletion = totalTarget > 0 ? (totalActual / totalTarget) * 100 : 0;
                         return (
-                          <tfoot className="sticky bottom-0 z-20 bg-white shadow-xl font-black border-t-4 border-slate-900">
-                            <tr className="h-14 md:h-16 lg:h-18 text-slate-900 bg-white">
-                              <td className="py-3 px-3 text-center border border-slate-300 tracking-wider font-extrabold text-base md:text-xl lg:text-2xl bg-white">
-                                Tổng
-                              </td>
-                              <td className="py-3 px-2 text-center border border-slate-300 font-arial font-black text-lg md:text-2xl lg:text-3xl text-emerald-800 bg-white">
-                                {avgCompletion.toFixed(1)}%
-                              </td>
-                              <td className="py-3 px-2 text-center border border-slate-300 font-arial font-black text-base md:text-xl lg:text-2xl text-slate-900 bg-white">
-                                {formatValue(totalTarget, totalTarget > 0 && totalTarget < 0.5)}
-                              </td>
-                              <td className="py-3 px-2 text-center border border-slate-300 font-arial font-black text-base md:text-xl lg:text-2xl text-emerald-800 bg-white">
-                                {formatValue(totalActual, totalTarget > 0 && totalTarget < 0.5)}
-                              </td>
-                              <td className={`py-3 px-2 text-center border border-slate-300 font-arial font-black text-base md:text-xl lg:text-2xl bg-white ${
-                                totalConThieu < -0.0001 ? 'text-emerald-800' : totalConThieu > 0.0001 ? 'text-rose-700' : 'text-slate-700'
-                              }`}>
-                                {formatValue(totalConThieu, (totalTarget > 0 && totalTarget < 0.5) || Math.abs(totalConThieu) < 0.1)}
-                              </td>
-                              <td className={`py-3 px-2 text-center border border-slate-300 font-arial font-black text-base md:text-xl lg:text-2xl bg-white ${
-                                totalSoThungCanBan < 0 ? 'text-emerald-800' : totalSoThungCanBan > 0 ? 'text-amber-800' : 'text-slate-700'
-                              }`}>
-                                {totalSoThungCanBan !== 0 ? (totalSoThungCanBan < 0 ? `-${Math.abs(totalSoThungCanBan).toLocaleString('vi-VN')}` : totalSoThungCanBan.toLocaleString('vi-VN')) : '0'}
-                              </td>
-                              {selectedTargetDetail?.sectorKey && (
-                                <td className="py-3 px-2 text-center border border-slate-300 font-mono font-black text-base md:text-xl lg:text-2xl text-sky-900 bg-white">
-                                  -
-                                </td>
-                              )}
-                              {isBotNgotDetail && (
-                                <td className="py-3 px-2 text-center border border-slate-300 font-arial font-black text-base md:text-xl lg:text-2xl text-indigo-900 bg-white">
-                                  {totalSoThungT7.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
-                                </td>
-                              )}
-                            </tr>
-                          </tfoot>
+                        <tfoot className="sticky bottom-0 z-20 bg-slate-100 font-bold border-t-2 border-slate-300">
+                          <tr className="text-slate-900 bg-slate-100 text-sm md:text-base lg:text-lg font-bold">
+                            <td className="py-3 px-3 text-center border border-slate-200 bg-slate-100">Tổng</td>
+                            <td className="py-2.5 px-3 border border-slate-200 bg-slate-100">
+                              <div className="space-y-1.5">
+                                <div className={"relative grid w-full items-center gap-x-2 gap-y-1 text-[11px] md:text-[13px] lg:text-sm leading-tight tabular-nums text-left " + (selectedTargetDetail?.sectorKey ? "grid-cols-[minmax(0,1.15fr)_minmax(0,1.2fr)_minmax(0,1.15fr)_minmax(0,0.95fr)_minmax(0,0.75fr)]" : "grid-cols-[minmax(0,1.15fr)_minmax(0,1.2fr)_minmax(0,1.15fr)_minmax(0,0.95fr)]")}>
+                                  <motion.span layout transition={shouldReduceMotion ? { layout: { duration: 0 } } : { layout: { duration: 0.45, ease: 'easeInOut' } }} className="flex w-full items-baseline justify-start gap-1 whitespace-nowrap"><span className="font-semibold text-slate-600">Chỉ tiêu:</span><span className="font-bold text-slate-900">{formatValue(totalTarget, totalTarget > 0 && totalTarget < 0.5)}</span></motion.span>
+                                  <motion.span layout transition={shouldReduceMotion ? { layout: { duration: 0 } } : { layout: { duration: 0.45, ease: 'easeInOut' } }} className="flex w-full items-baseline justify-start gap-1 whitespace-nowrap"><span className="font-semibold text-slate-600">Thực hiện:</span><span className="font-bold text-emerald-700">{formatValue(totalActual, totalTarget > 0 && totalTarget < 0.5)}</span></motion.span>
+                                  <motion.span layout transition={shouldReduceMotion ? { layout: { duration: 0 } } : { layout: { duration: 0.45, ease: 'easeInOut' } }} className="flex w-full items-baseline justify-start gap-1 whitespace-nowrap"><span className="font-semibold text-slate-600">Còn thiếu:</span><span className={"font-bold " + (totalConThieu < -0.0001 ? "text-emerald-700" : totalConThieu > 0.0001 ? "text-rose-600" : "text-slate-700")}>{formatValue(totalConThieu, (totalTarget > 0 && totalTarget < 0.5) || Math.abs(totalConThieu) < 0.1)}</span></motion.span>
+                                  <motion.span layout transition={shouldReduceMotion ? { layout: { duration: 0 } } : { layout: { duration: 0.45, ease: 'easeInOut' } }} className="flex w-full items-baseline justify-start gap-1 whitespace-nowrap"><span className="font-semibold text-slate-600">Số thùng:</span><span className={"font-bold " + (totalSoThungCanBan < 0 ? "text-emerald-700" : totalSoThungCanBan > 0 ? "text-amber-700" : "text-slate-700")}>{totalSoThungCanBan !== 0 ? (totalSoThungCanBan < 0 ? "-" : "") + Math.abs(totalSoThungCanBan).toLocaleString("vi-VN") : "0"}</span></motion.span>
+                                  <AnimatePresence initial={false} mode="popLayout">
+                                    {selectedTargetDetail?.sectorKey && (
+                                      <motion.span
+                                        key="total-khmh"
+                                        layout
+                                        initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.96 }}
+                                        animate={{ opacity: 1, scale: 1 }}
+                                        exit={{ opacity: 0, scale: 0.96 }}
+                                        transition={shouldReduceMotion ? { duration: 0 } : { opacity: { duration: 0.22 }, scale: { duration: 0.26, ease: 'easeInOut' }, layout: { duration: 0.45, ease: 'easeInOut' } }}
+                                        className="flex w-full items-baseline justify-start gap-1 whitespace-nowrap"
+                                      >
+                                        <span className="font-semibold text-slate-600">KHMH:</span>
+                                        <span className="font-bold text-slate-700">{totalKHMHCount.toLocaleString("vi-VN")}</span>
+                                      </motion.span>
+                                    )}
+                                  </AnimatePresence>
+                                </div>
+                                <div className="relative h-5 md:h-7 w-full overflow-hidden rounded-md bg-slate-200 ring-1 ring-inset ring-slate-300" role="progressbar" aria-label="Tiến độ tổng" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(Math.max(avgCompletion, 0), 100)}>
+                                  <div className={"absolute inset-y-0 left-0 rounded-md transition-[width] duration-700 ease-in-out motion-reduce:transition-none " + (avgCompletion >= cyclePercentage ? "bg-emerald-600" : "bg-amber-500")} style={{ width: Math.min(100, Math.max(0, avgCompletion)) + '%' }} />
+                                  <span className={"absolute inset-y-0 left-0 z-10 flex items-center justify-center text-xs md:text-sm font-bold tabular-nums transition-[width] duration-700 ease-in-out motion-reduce:transition-none " + (avgCompletion < 18 ? "text-slate-800" : "text-white")} style={{ width: Math.max(18, Math.min(100, avgCompletion)) + '%' }}>{avgCompletion.toFixed(1)}%</span>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        </tfoot>
                         );
                       })()}
                     </table>
                   </div>
 
                   {/* Mobile Table View: Clean White Background, Larger Height & Text */}
-                  <div className="block md:hidden flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden bg-white rounded-lg border-2 border-slate-300">
-                    <table className="w-full text-center border-collapse table-fixed text-xs border border-slate-300 bg-white">
-                      <thead className="sticky top-0 z-10 bg-white shadow-xs">
-                        <tr className="border-b-2 border-slate-400 text-xs font-black uppercase tracking-tight h-10 bg-white text-slate-900">
-                          <th 
-                            onClick={() => toggleModalSort('name')}
-                            className={`py-1.5 px-1 text-center border border-slate-300 bg-white ${
-                              selectedTargetDetail?.sectorKey || isBotNgotDetail ? 'w-[30%]' : 'w-[36%]'
-                            }`}
-                          >
-                            Nhân Viên
-                          </th>
-                          <th 
-                            onClick={() => toggleModalSort('completionRate')}
-                            className="py-1.5 px-0.5 text-center border border-slate-300 bg-white w-[15%]"
-                          >
-                            HT %
-                          </th>
-                          <th 
-                            onClick={() => toggleModalSort('target')}
-                            className="py-1.5 px-0.5 text-center border border-slate-300 bg-white w-[17%]"
-                          >
-                            Chỉ tiêu
-                          </th>
-                          <th 
-                            onClick={() => toggleModalSort('actual')}
-                            className="py-1.5 px-0.5 text-center border border-slate-300 bg-white w-[17%]"
-                          >
-                            Thực hiện
-                          </th>
-                          <th 
-                            onClick={() => toggleModalSort('soThungCanBan')}
-                            className="py-1.5 px-0.5 text-center border border-slate-300 bg-white w-[21%]"
-                          >
-                            Cần Bán
-                          </th>
-                          {selectedTargetDetail?.sectorKey && (
-                            <th className="py-1.5 px-0.5 text-center border border-slate-300 bg-white w-[15%]">
-                              KHMH
-                            </th>
-                          )}
-                          {isBotNgotDetail && (
-                            <th 
-                              onClick={() => toggleModalSort('soThungT7')}
-                              className="py-1.5 px-0.5 text-center border border-slate-300 bg-white w-[17%]"
-                            >
-                              Thùng T7
-                            </th>
-                          )}
+                  <div data-capture-flow="true" className="block md:hidden flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden bg-white rounded-lg border border-slate-200">
+                    <table className="app-data-table block md:table w-full text-center border-collapse table-fixed text-[11px] border border-slate-200 bg-white">
+                      <colgroup className="hidden md:table-column-group">
+                        <col className="w-[34%]" />
+                        <col />
+                      </colgroup>
+                      <thead className="hidden md:table-header-group sticky top-0 z-10 bg-slate-50">
+                        <tr className="border-b border-slate-200 text-[11px] font-bold bg-slate-50 text-slate-700">
+                          <th onClick={() => toggleModalSort('name')} className="py-2 px-1 text-center border border-slate-200 bg-slate-50">Nhân viên <ArrowUpDown className="inline w-3 h-3 text-slate-500" /></th>
+                          <th onClick={() => toggleModalSort('completionRate')} className="py-2 px-1 text-center border border-slate-200 bg-slate-50">Tiến độ thực hiện <ArrowUpDown className="inline w-3 h-3 text-slate-500" /></th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200 text-xs text-slate-800 bg-white">
+                      <tbody className="block md:table-row-group w-full divide-y divide-slate-200 text-slate-800 bg-white">
                         {sortedModalData.length > 0 ? (
                           sortedModalData.map((item) => {
                             const isCurrentActive = employeeNameFilter !== 'Tất cả' && item.name.toLowerCase().trim() === employeeNameFilter.toLowerCase().trim();
                             return (
-                              <tr 
-                                key={item.name} 
-                                className={`hover:bg-slate-50 transition-colors h-12 bg-white ${
-                                  isCurrentActive ? 'bg-blue-50 font-black' : ''
-                                }`}
-                              >
-                                <td className="py-1.5 px-1 font-semibold border border-slate-200 text-left bg-white">
-                                  <div className="whitespace-nowrap overflow-hidden text-slate-900 font-black text-sm">
-                                    {item.name}
+                              <tr key={item.name} className={"flex w-full flex-col md:table-row hover:bg-slate-50 transition-colors bg-white " + (isCurrentActive ? "bg-blue-50 font-black" : "")}>
+                                <td className="block w-full md:table-cell md:w-auto py-1.5 px-2 align-middle border border-slate-200 text-left bg-white">
+                                  <div className="whitespace-normal break-words text-slate-900 font-black text-[13px] leading-tight" title={item.name}>{item.name}</div>
+                                </td>
+                                <td className="block w-full md:table-cell md:w-auto py-1.5 px-2 align-middle border border-slate-200 bg-white">
+                                  <div className="space-y-1.5">
+                                    
+<div key={item.name + "-" + selectedTargetDetail?.sectorKey + "-" + item.target + "-" + item.actual + "-" + item.conThieu + "-" + item.soThungCanBan} style={{ animation: shouldReduceMotion ? "none" : "target-metrics-in 220ms ease-out" }} className="flex flex-nowrap items-center justify-between gap-x-0.5 text-[10px] leading-none tracking-tight tabular-nums text-center whitespace-nowrap"><span title="Chỉ tiêu" aria-label={"Chỉ tiêu: " + formatValue(item.target, item.target > 0 && item.target < 0.5)} className="flex flex-1 min-w-0 items-center justify-center gap-0.5 whitespace-nowrap"><svg viewBox="0 0 24 24" className="h-3 w-3 shrink-0" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="#64748b" strokeWidth="2"/><circle cx="12" cy="12" r="5" fill="none" stroke="#64748b" strokeWidth="2"/><circle cx="12" cy="12" r="1.8" fill="#dc2626"/></svg><span className="font-bold text-slate-900">{formatValue(item.target, item.target > 0 && item.target < 0.5)}</span></span>
+<span title="Thực hiện" aria-label={"Thực hiện: " + formatValue(item.actual, item.target > 0 && item.target < 0.5)} className="flex flex-1 min-w-0 items-center justify-center gap-0.5 whitespace-nowrap"><BarChart2 className="h-3 w-3 shrink-0 text-emerald-700" aria-hidden="true"/><span className="font-bold text-emerald-700">{formatValue(item.actual, item.target > 0 && item.target < 0.5)}</span></span>
+<span title="Còn thiếu" aria-label={"Còn thiếu: " + formatValue(item.conThieu, (item.target > 0 && item.target < 0.5) || Math.abs(item.conThieu) < 0.1)} className="flex flex-1 min-w-0 items-center justify-center gap-0.5 whitespace-nowrap"><svg viewBox="0 0 24 24" className={"h-3 w-3 shrink-0 " + (item.conThieu < -0.0001 ? "text-emerald-700" : item.conThieu > 0.0001 ? "text-rose-600" : "text-slate-500")} fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg><span className={"font-bold " + (item.conThieu < -0.0001 ? "text-emerald-700" : item.conThieu > 0.0001 ? "text-rose-600" : "text-slate-500")}>{formatValue(item.conThieu, (item.target > 0 && item.target < 0.5) || Math.abs(item.conThieu) < 0.1)}</span></span>
+<span title="Số thùng" aria-label={"Số thùng: " + (item.soThungCanBan !== 0 ? (item.soThungCanBan < 0 ? "-" : "") + Math.abs(item.soThungCanBan).toLocaleString("vi-VN") : "0")} className="flex flex-1 min-w-0 items-center justify-center gap-0.5 whitespace-nowrap"><svg viewBox="0 0 24 24" className="h-3 w-3 shrink-0 text-slate-600" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5Z"/><path d="m3 7 9 5 9-5M12 22V12"/></svg><span className={"font-bold " + (item.soThungCanBan < 0 ? "text-emerald-700" : item.soThungCanBan > 0 ? "text-amber-700" : "text-slate-700")}>{item.soThungCanBan !== 0 ? (item.soThungCanBan < 0 ? "-" : "") + Math.abs(item.soThungCanBan).toLocaleString("vi-VN") : "0"}</span></span>
+{selectedTargetDetail?.sectorKey && <span title="Khách hàng mua hàng" aria-label={"Khách hàng mua hàng: " + getKHMHCount(selectedTargetDetail.sectorKey, item.name).toLocaleString("vi-VN")} className="flex flex-1 min-w-0 items-center justify-center gap-0.5 whitespace-nowrap"><User className="h-3 w-3 shrink-0 text-emerald-700" aria-hidden="true"/><span className="font-bold text-slate-900">{getKHMHCount(selectedTargetDetail.sectorKey, item.name).toLocaleString("vi-VN")}</span></span>}
+
+                                    </div>
+                                    <div className="relative h-4 w-full overflow-hidden rounded-md bg-slate-100 ring-1 ring-inset ring-slate-200" role="progressbar" aria-label={"Tiến độ " + item.name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(Math.max(item.completionRate, 0), 100)}>
+                                      <div className={"absolute inset-y-0 left-0 rounded-md transition-[width] duration-700 ease-in-out motion-reduce:transition-none " + (item.completionRate >= cyclePercentage ? "bg-emerald-600" : "bg-amber-500")} style={{ width: Math.min(100, Math.max(0, item.completionRate)) + '%' }} />
+                                      <span className={"absolute inset-y-0 left-0 z-10 flex items-center justify-center text-[10px] font-bold tabular-nums transition-[width] duration-700 ease-in-out motion-reduce:transition-none " + (item.completionRate < 18 ? "text-slate-800" : "text-white")} style={{ width: Math.max(18, Math.min(100, item.completionRate)) + '%' }}><AnimatedPercentValue value={item.completionRate} reduceMotion={!!shouldReduceMotion} /></span>
+                                    </div>
                                   </div>
+                                
                                 </td>
-                                <td className="py-1.5 px-0.5 text-center border border-slate-200 bg-white">
-                                  <span className={`font-arial text-sm font-black ${
-                                    item.completionRate >= cyclePercentage
-                                      ? 'text-emerald-700'
-                                      : 'text-rose-600'
-                                  }`}>
-                                    {item.completionRate.toFixed(0)}%
-                                  </span>
-                                </td>
-                                <td className="py-1.5 px-0.5 text-center font-arial text-xs font-bold text-slate-900 border border-slate-200 bg-white">
-                                  {formatValue(item.target, item.target > 0 && item.target < 0.5)}
-                                </td>
-                                <td className="py-1.5 px-0.5 text-center font-arial text-xs font-bold text-emerald-700 border border-slate-200 bg-white">
-                                  {formatValue(item.actual, item.target > 0 && item.target < 0.5)}
-                                </td>
-                                <td className={`py-1.5 px-0.5 text-center font-arial text-xs font-bold border border-slate-200 bg-white ${item.soThungCanBan < 0 ? 'text-emerald-700' : item.soThungCanBan > 0 ? 'text-amber-700' : 'text-slate-500'}`}>
-                                  {item.soThungCanBan !== 0 ? (item.soThungCanBan < 0 ? `-${Math.abs(item.soThungCanBan).toLocaleString('vi-VN')}` : item.soThungCanBan.toLocaleString('vi-VN')) : '0'}
-                                </td>
-                                {selectedTargetDetail?.sectorKey && (
-                                  <td className="py-1.5 px-0.5 text-center border border-slate-200 bg-white">
-                                    <span className="font-bold inline-block px-1.5 rounded text-xs font-mono bg-sky-50 text-sky-800">
-                                      {getKHMHCount(selectedTargetDetail.sectorKey, item.name)}
-                                    </span>
-                                  </td>
-                                )}
-                                {isBotNgotDetail && (
-                                  <td className="py-1.5 px-0.5 text-center border border-slate-200 font-extrabold text-indigo-700 bg-white text-xs">
-                                    {item.soThungT7 !== undefined && item.soThungT7 !== null 
-                                      ? item.soThungT7.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) 
-                                      : '0.0'}
-                                  </td>
-                                )}
                               </tr>
                             );
                           })
                         ) : (
-                          <tr>
-                            <td colSpan={5 + (selectedTargetDetail?.sectorKey ? 1 : 0) + (isBotNgotDetail ? 1 : 0)} className="py-8 text-center text-slate-500 text-xs border border-slate-200 bg-white">
-                              <span className="text-slate-400">Không tìm thấy dữ liệu nhân viên.</span>
-                            </td>
-                          </tr>
+                          <tr><td colSpan={2} className="py-8 text-center text-slate-500 text-xs border border-slate-200 bg-white">Không tìm thấy dữ liệu nhân viên.</td></tr>
                         )}
                       </tbody>
+                      {sortedModalData.length > 0 && (() => {
+                        const totalTarget = preparedModalData.reduce((sum, item) => sum + item.target, 0);
+                        const totalActual = preparedModalData.reduce((sum, item) => sum + item.actual, 0);
+                        const totalSoThungCanBan = preparedModalData.reduce((sum, item) => sum + item.soThungCanBan, 0);
+                        const totalConThieu = preparedModalData.reduce((sum, item) => sum + item.conThieu, 0);
+                        const avgCompletion = totalTarget > 0 ? (totalActual / totalTarget) * 100 : 0;
+                        return (
+                        <tfoot className="block md:table-footer-group sticky bottom-0 z-10 bg-slate-100 font-bold border-t-2 border-slate-300">
+                          <tr className="flex w-full flex-col md:table-row text-slate-900 bg-slate-100 text-[11px] font-bold">
+                            <td className="block w-full md:table-cell md:w-auto py-1.5 px-2 text-left border border-slate-200 bg-slate-100">TỔNG</td>
+                            <td className="block w-full md:table-cell md:w-auto py-1.5 px-2 border border-slate-200 bg-slate-100">
+                              <div className="space-y-1.5">
+                                <div className="flex flex-nowrap items-center justify-between gap-x-0.5 text-[8px] leading-none tracking-tight tabular-nums text-center whitespace-nowrap">
+<span title="Chỉ tiêu" aria-label={"Chỉ tiêu tổng: " + formatValue(totalTarget, totalTarget > 0 && totalTarget < 0.5)} className="flex flex-1 min-w-0 items-center justify-center gap-0.5 whitespace-nowrap"><svg viewBox="0 0 24 24" className="h-3 w-3 shrink-0" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="#64748b" strokeWidth="2"/><circle cx="12" cy="12" r="5" fill="none" stroke="#64748b" strokeWidth="2"/><circle cx="12" cy="12" r="1.8" fill="#dc2626"/></svg><span className="font-bold text-slate-900">{formatValue(totalTarget, totalTarget > 0 && totalTarget < 0.5)}</span></span>
+<span title="Thực hiện" aria-label={"Thực hiện tổng: " + formatValue(totalActual, totalTarget > 0 && totalTarget < 0.5)} className="flex flex-1 min-w-0 items-center justify-center gap-0.5 whitespace-nowrap"><BarChart2 className="h-3 w-3 shrink-0 text-emerald-700" aria-hidden="true"/><span className="font-bold text-emerald-700">{formatValue(totalActual, totalTarget > 0 && totalTarget < 0.5)}</span></span>
+<span title="Còn thiếu" aria-label={"Còn thiếu tổng: " + formatValue(totalConThieu, (totalTarget > 0 && totalTarget < 0.5) || Math.abs(totalConThieu) < 0.1)} className="flex flex-1 min-w-0 items-center justify-center gap-0.5 whitespace-nowrap"><svg viewBox="0 0 24 24" className={"h-3 w-3 shrink-0 " + (totalConThieu < -0.0001 ? "text-emerald-700" : totalConThieu > 0.0001 ? "text-rose-600" : "text-slate-500")} fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg><span className={"font-bold " + (totalConThieu < -0.0001 ? "text-emerald-700" : totalConThieu > 0.0001 ? "text-rose-600" : "text-slate-700")}>{formatValue(totalConThieu, (totalTarget > 0 && totalTarget < 0.5) || Math.abs(totalConThieu) < 0.1)}</span></span>
+<span title="Số thùng" aria-label={"Số thùng tổng: " + (totalSoThungCanBan !== 0 ? (totalSoThungCanBan < 0 ? "-" : "") + Math.abs(totalSoThungCanBan).toLocaleString("vi-VN") : "0")} className="flex flex-1 min-w-0 items-center justify-center gap-0.5 whitespace-nowrap"><svg viewBox="0 0 24 24" className="h-3 w-3 shrink-0 text-slate-600" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5Z"/><path d="m3 7 9 5 9-5M12 22V12"/></svg><span className="font-bold text-slate-700">{totalSoThungCanBan !== 0 ? (totalSoThungCanBan < 0 ? "-" : "") + Math.abs(totalSoThungCanBan).toLocaleString("vi-VN") : "0"}</span></span>
+{selectedTargetDetail?.sectorKey && <span title="Khách hàng mua hàng" aria-label={"Khách hàng mua hàng tổng: " + totalKHMHCount.toLocaleString("vi-VN")} className="flex flex-1 min-w-0 items-center justify-center gap-0.5 whitespace-nowrap"><User className="h-3 w-3 shrink-0 text-emerald-700" aria-hidden="true"/><span className="font-bold text-slate-700">{totalKHMHCount.toLocaleString("vi-VN")}</span></span>}
+</div>
+                                <div className="relative h-4 w-full overflow-hidden rounded-md bg-slate-200 ring-1 ring-inset ring-slate-300" role="progressbar" aria-label="Tiến độ tổng" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(Math.max(avgCompletion, 0), 100)}>
+                                  <div className={"absolute inset-y-0 left-0 rounded-md " + (avgCompletion >= cyclePercentage ? "bg-emerald-600" : "bg-amber-500")} style={{ width: Math.min(100, Math.max(0, avgCompletion)) + '%' }} />
+                                  <span className={"absolute inset-y-0 left-0 z-10 flex items-center justify-center text-[10px] font-bold tabular-nums " + (avgCompletion < 18 ? "text-slate-800" : "text-white")} style={{ width: Math.max(18, Math.min(100, avgCompletion)) + '%' }}>{avgCompletion.toFixed(1)}%</span>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        </tfoot>
+                        );
+                      })()}
                     </table>
                   </div>
                 </div>
 
-                {/* Sleek Presentation Footer - Pure White Background */}
-                <div className="py-2 px-5 bg-white border-t border-slate-200 text-xs text-slate-700 text-center font-bold shrink-0 flex items-center justify-between">
-                  <span className="hidden sm:inline text-xs text-slate-500">Nhấn phím <strong>ESC</strong> hoặc nút Đóng để thoát chế độ xem</span>
-                  <span className="mx-auto sm:mx-0 font-medium">Dữ liệu được cập nhật liên tục từ tệp chấm công và phân bổ thị trường VIP</span>
-                  <span className="hidden sm:inline text-xs text-slate-600 font-mono">Tỉ lệ hiển thị tối ưu cho máy chiếu & TV</span>
+                {/* Mobile Bottom Action Bar: Bộ Lọc + Gửi Zalo + Đóng (ẩn nút Toàn màn hình trên mobile) */}
+                <div
+                  data-capture-hide="true"
+                  className="md:hidden shrink-0 bg-white border-t border-slate-200 px-2.5 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center gap-1.5 shadow-[0_-2px_8px_rgba(15,23,42,0.05)]"
+                >
+                  <label htmlFor="target-detail-category-select-mobile" className="sr-only">
+                    Chuyển ngành hàng / nhóm sản phẩm
+                  </label>
+                  <select
+                    id="target-detail-category-select-mobile"
+                    aria-label="Chuyển ngành hàng hoặc nhóm sản phẩm"
+                    title="Chuyển ngành hàng hoặc nhóm sản phẩm"
+                    value={selectedDetailChoice}
+                    onChange={(e) => handleDetailChoiceChange(e.target.value)}
+                    className="app-control min-h-[44px] flex-1 min-w-0 text-xs font-semibold text-slate-800 bg-slate-50 border-slate-300"
+                  >
+                    <optgroup label="Ngành hàng">
+                      {detailSectorChoices.map(choice => (
+                        <option key={choice.value} value={choice.value}>{choice.label}</option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Nhóm sản phẩm">
+                      {detailProductChoices.map(choice => (
+                        <option key={choice.value} value={choice.value}>{choice.name}</option>
+                      ))}
+                    </optgroup>
+                  </select>
+
+                  <button
+                    type="button"
+                    disabled={sharingTargetDetail}
+                    onClick={handleShareZaloTargetDetail}
+                    className="min-h-[44px] px-2.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#0068FF] rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95 disabled:opacity-50 shrink-0 whitespace-nowrap"
+                    title={`Gửi kết quả ${selectedTargetDetail.title} qua Zalo`}
+                    aria-label={`Gửi kết quả ${selectedTargetDetail.title} qua Zalo`}
+                  >
+                    {sharingTargetDetail ? (
+                      <RefreshCw className="w-4 h-4 animate-spin text-[#0068FF] shrink-0" />
+                    ) : (
+                      <ZaloIcon className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>Gửi Zalo</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTargetDetail(null)}
+                    className="min-h-[44px] px-2.5 bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-700 border border-slate-300 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer active:scale-95 shrink-0 whitespace-nowrap"
+                    title="Đóng cửa sổ"
+                    aria-label="Đóng cửa sổ"
+                  >
+                    <X className="w-4 h-4 shrink-0" />
+                    <span>Đóng</span>
+                  </button>
                 </div>
+
               </motion.div>
             </div>
           )}
@@ -3644,7 +3504,7 @@ export default function TargetAnalysis({
                     <div className="p-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700">
                       <TrendingUp className="w-4 h-4" />
                     </div>
-                    <span className="text-xs font-black text-slate-800 uppercase tracking-wide">TỔNG HỢP TĂNG TRƯỞNG NĂM</span>
+                    <span className="text-xs font-black text-slate-800 uppercase tracking-wide">Tổng Hợp Tăng Trưởng Năm</span>
                   </div>
                 </div>
 
@@ -3653,7 +3513,7 @@ export default function TargetAnalysis({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
                       <Award className="w-3.5 h-3.5 text-amber-600" />
-                      <span className="text-[11px] font-extrabold text-slate-700 uppercase">TỔNG SẢN LƯỢNG (TẤN)</span>
+                      <span className="text-[11px] font-extrabold text-slate-700 uppercase">Tổng Sản Lượng (Tấn)</span>
                     </div>
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-black font-mono shadow-2xs ${
                       tiLeTangTruongSanLuongPct >= 0 
@@ -3666,11 +3526,11 @@ export default function TargetAnalysis({
 
                   <div className="grid grid-cols-2 gap-2 pt-0.5">
                     <div>
-                      <div className="text-[9.5px] text-slate-500 font-semibold tracking-wider uppercase">NĂM 2025</div>
+                      <div className="text-[9.5px] text-slate-500 font-semibold tracking-wider uppercase">Năm 2025</div>
                       <div className="text-[13px] font-bold text-slate-700 font-mono mt-0.5">{formatQuantity(sanLuong2025Sum)} <span className="text-[10px] text-slate-500 font-normal">T</span></div>
                     </div>
                     <div className="border-l border-slate-200 pl-3">
-                      <div className="text-[9.5px] text-slate-500 font-semibold tracking-wider uppercase">NĂM 2026</div>
+                      <div className="text-[9.5px] text-slate-500 font-semibold tracking-wider uppercase">Năm 2026</div>
                       <div className="text-[14px] font-black text-slate-900 font-mono mt-0.5">{formatQuantity(sanLuong2026Sum)} <span className="text-[10px] text-slate-600 font-normal">T</span></div>
                     </div>
                   </div>
@@ -3688,7 +3548,7 @@ export default function TargetAnalysis({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
                       <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
-                      <span className="text-[11px] font-extrabold text-slate-700 uppercase">TỔNG DOANH SỐ (VNĐ)</span>
+                      <span className="text-[11px] font-extrabold text-slate-700 uppercase">Tổng Doanh Số (VNĐ)</span>
                     </div>
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-black font-mono shadow-2xs ${
                       tiLeTangTruongDoanhSoPct >= 0 
@@ -3701,11 +3561,11 @@ export default function TargetAnalysis({
 
                   <div className="grid grid-cols-2 gap-2 pt-0.5">
                     <div>
-                      <div className="text-[9.5px] text-slate-500 font-semibold tracking-wider uppercase">NĂM 2025</div>
+                      <div className="text-[9.5px] text-slate-500 font-semibold tracking-wider uppercase">Năm 2025</div>
                       <div className="text-[13px] font-bold text-slate-700 font-mono mt-0.5">{formatRevenue(doanhSo2025Sum)}</div>
                     </div>
                     <div className="border-l border-slate-200 pl-3">
-                      <div className="text-[9.5px] text-slate-500 font-semibold tracking-wider uppercase">NĂM 2026</div>
+                      <div className="text-[9.5px] text-slate-500 font-semibold tracking-wider uppercase">Năm 2026</div>
                       <div className="text-[14px] font-black text-slate-900 font-mono mt-0.5">{formatRevenue(doanhSo2026Sum)}</div>
                     </div>
                   </div>
@@ -3722,16 +3582,16 @@ export default function TargetAnalysis({
               {/* Desktop 2-Card Layout */}
               <div className="hidden md:grid md:grid-cols-2 gap-4">
                 {/* Metric Card 1: Volume */}
-                <div className="bg-white border border-slate-200 rounded-xl p-4 flex items-center justify-between shadow-xs hover:border-slate-300 transition-colors">
-                  <div className="space-y-2.5 w-full">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className="p-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-600">
-                          <Award className="w-4 h-4" />
+                <div className="bg-white border border-slate-200 rounded-xl p-4 lg:p-5 flex items-center justify-between shadow-xs hover:border-slate-300 transition-colors">
+                  <div className="space-y-3 w-full">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-600">
+                          <Award className="w-4 h-4 lg:w-5 lg:h-5" />
                         </div>
-                        <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">TỔNG SẢN LƯỢNG (Tấn)</span>
+                        <span className="text-xs lg:text-sm font-bold text-slate-600 uppercase tracking-wider">TỔNG SẢN LƯỢNG (Tấn)</span>
                       </div>
-                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-black font-mono tabular-nums flex items-center gap-1 ${
+                      <span className={`px-2.5 py-1 rounded-md text-xs lg:text-sm font-black font-mono tabular-nums flex items-center gap-1 whitespace-nowrap ${
                         tiLeTangTruongSanLuongPct >= 0 
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
                           : 'bg-rose-50 text-rose-700 border border-rose-200'
@@ -3742,16 +3602,16 @@ export default function TargetAnalysis({
 
                     <div className="grid grid-cols-2 gap-4 pt-1">
                       <div>
-                        <div className="text-[10px] text-slate-400 font-semibold tracking-wider uppercase">NĂM 2025</div>
-                        <div className="text-base font-extrabold text-slate-600 font-mono tabular-nums tracking-tight mt-0.5">{formatQuantity(sanLuong2025Sum)}</div>
+                        <div className="text-xs text-slate-500 font-semibold tracking-wider uppercase">Năm 2025</div>
+                        <div className="text-xl lg:text-2xl font-extrabold text-slate-700 font-mono tabular-nums tracking-tight mt-0.5">{formatQuantity(sanLuong2025Sum)}</div>
                       </div>
                       <div className="border-l border-slate-200 pl-4">
-                        <div className="text-[10px] text-slate-400 font-semibold tracking-wider uppercase">NĂM 2026</div>
-                        <div className="text-lg font-black text-slate-800 font-mono tabular-nums tracking-tight mt-0.5">{formatQuantity(sanLuong2026Sum)}</div>
+                        <div className="text-xs text-slate-500 font-semibold tracking-wider uppercase">Năm 2026</div>
+                        <div className="text-2xl lg:text-3xl font-black text-slate-900 font-mono tabular-nums tracking-tight mt-0.5">{formatQuantity(sanLuong2026Sum)}</div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 text-[10px] text-slate-600 font-medium bg-slate-50 rounded-lg p-2 border border-slate-200">
+                    <div className="flex items-center justify-between gap-2 text-xs lg:text-sm text-slate-600 font-medium bg-slate-50 rounded-lg px-3 py-2 border border-slate-200">
                       <span className="text-slate-500 font-medium">Thay đổi ròng:</span>
                       <strong className={`font-mono tabular-nums ${isSlPositive ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}`}>
                         {isSlPositive ? '+' : ''}{formatQuantity(tangGiamSanLuongSum)} Tấn
@@ -3761,16 +3621,16 @@ export default function TargetAnalysis({
                 </div>
 
                 {/* Metric Card 2: Revenue */}
-                <div className="bg-white border border-slate-200 rounded-xl p-4 flex items-center justify-between shadow-xs hover:border-slate-300 transition-colors">
-                  <div className="space-y-2.5 w-full">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className="p-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-600">
-                          <TrendingUp className="w-4 h-4" />
+                <div className="bg-white border border-slate-200 rounded-xl p-4 lg:p-5 flex items-center justify-between shadow-xs hover:border-slate-300 transition-colors">
+                  <div className="space-y-3 w-full">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-600">
+                          <TrendingUp className="w-4 h-4 lg:w-5 lg:h-5" />
                         </div>
-                        <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">TỔNG DOANH SỐ (VNĐ)</span>
+                        <span className="text-xs lg:text-sm font-bold text-slate-600 uppercase tracking-wider">Tổng Doanh Số (VNĐ)</span>
                       </div>
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black font-mono flex items-center gap-1 shadow-sm ${
+                      <span className={`px-2.5 py-1 rounded-md text-xs lg:text-sm font-black font-mono tabular-nums flex items-center gap-1 whitespace-nowrap ${
                         tiLeTangTruongDoanhSoPct >= 0 
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
                           : 'bg-rose-50 text-rose-700 border border-rose-200'
@@ -3781,18 +3641,18 @@ export default function TargetAnalysis({
 
                     <div className="grid grid-cols-2 gap-4 pt-1">
                       <div>
-                        <div className="text-[10px] text-slate-400 font-semibold tracking-wider uppercase">NĂM 2025</div>
-                        <div className="text-base font-extrabold text-slate-600 font-mono tracking-tight mt-0.5">{formatRevenue(doanhSo2025Sum)}</div>
+                        <div className="text-xs text-slate-500 font-semibold tracking-wider uppercase">Năm 2025</div>
+                        <div className="text-xl lg:text-2xl font-extrabold text-slate-700 font-mono tabular-nums tracking-tight mt-0.5">{formatRevenue(doanhSo2025Sum)}</div>
                       </div>
                       <div className="border-l border-slate-200 pl-4">
-                        <div className="text-[10px] text-slate-400 font-semibold tracking-wider uppercase">NĂM 2026</div>
-                        <div className="text-lg font-black text-slate-800 font-mono tracking-tight mt-0.5">{formatRevenue(doanhSo2026Sum)}</div>
+                        <div className="text-xs text-slate-500 font-semibold tracking-wider uppercase">Năm 2026</div>
+                        <div className="text-2xl lg:text-3xl font-black text-slate-900 font-mono tabular-nums tracking-tight mt-0.5">{formatRevenue(doanhSo2026Sum)}</div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 text-[10px] text-slate-600 font-medium bg-slate-50 rounded-lg p-2 border border-slate-200">
+                    <div className="flex items-center justify-between gap-2 text-xs lg:text-sm text-slate-600 font-medium bg-slate-50 rounded-lg px-3 py-2 border border-slate-200">
                       <span className="text-slate-500 font-medium">Thay đổi ròng:</span>
-                      <strong className={`font-mono ${isDsPositive ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}`}>
+                      <strong className={`font-mono tabular-nums ${isDsPositive ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}`}>
                         {isDsPositive ? '+' : ''}{formatRevenue(tangGiamDoanhSoSum)} VNĐ
                       </strong>
                     </div>
@@ -3801,61 +3661,61 @@ export default function TargetAnalysis({
               </div>
 
               {/* Unified Compact Control Toolbar: Metric Filter + Search + Expand/Collapse */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-2.5 sm:p-3 shadow-xs space-y-2">
-                {/* Row 1: Segmented Metric Pills always on 1 row */}
-                <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/80 w-full sm:w-auto">
+              <div className="bg-white border border-slate-200 rounded-2xl p-2.5 sm:p-3 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+                {/* Segmented Metric Pills */}
+                <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/80 w-full sm:w-auto shrink-0">
                   <button
                     type="button"
                     onClick={() => setGrowthMetric('sanLuong')}
-                    className={`px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
+                    className={`px-2 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs lg:text-sm font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                       growthMetric === 'sanLuong'
                         ? 'bg-white text-emerald-800 shadow-xs border border-slate-200/60 font-black'
                         : 'text-slate-600 hover:text-slate-900 font-semibold'
                     }`}
                   >
-                    <Award className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <Award className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-amber-600 shrink-0" />
                     <span className="sm:hidden">SL (Tấn)</span>
                     <span className="hidden sm:inline">Sản Lượng (Tấn)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setGrowthMetric('doanhSo')}
-                    className={`px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
+                    className={`px-2 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs lg:text-sm font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                       growthMetric === 'doanhSo'
                         ? 'bg-white text-emerald-800 shadow-xs border border-slate-200/60 font-black'
                         : 'text-slate-600 hover:text-slate-900 font-semibold'
                     }`}
                   >
-                    <TrendingUp className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <TrendingUp className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-emerald-600 shrink-0" />
                     <span className="sm:hidden">DS (VNĐ)</span>
                     <span className="hidden sm:inline">Doanh Số (VNĐ)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setGrowthMetric('all')}
-                    className={`px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
+                    className={`px-2 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs lg:text-sm font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                       growthMetric === 'all'
                         ? 'bg-white text-emerald-800 shadow-xs border border-slate-200/60 font-black'
                         : 'text-slate-600 hover:text-slate-900 font-semibold'
                     }`}
                   >
-                    <Layers className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <Layers className="w-3.5 h-3.5 lg:w-4 lg:h-4 text-indigo-600 shrink-0" />
                     <span>Cả hai</span>
                   </button>
                 </div>
 
-                {/* Row 2: Search + Expand/Collapse on same horizontal row */}
-                <div className="flex items-center gap-2">
+                {/* Search + Expand/Collapse on same horizontal row */}
+                <div className="flex items-center gap-2 flex-1 lg:max-w-xl lg:justify-end">
                   <div className="relative flex-1 min-w-0">
                     <span className="absolute inset-y-0 left-0 flex items-center pl-2.5 pointer-events-none">
-                      <Search className="h-3.5 w-3.5 text-slate-400" />
+                      <Search className="h-3.5 w-3.5 lg:h-4 lg:w-4 text-slate-400" />
                     </span>
                     <input
                       type="text"
                       value={growthSearchTerm}
                       onChange={(e) => setGrowthSearchTerm(e.target.value)}
                       placeholder="Tìm nhóm sản phẩm..."
-                      className="w-full h-9 bg-slate-50 text-xs font-semibold text-slate-800 placeholder-slate-400 rounded-xl border border-slate-200 pl-8 pr-7 focus:outline-none focus:ring-1 focus:ring-emerald-500 focus:bg-white transition-all"
+                      className="w-full h-9 lg:h-10 bg-slate-50 text-xs lg:text-sm font-semibold text-slate-800 placeholder-slate-400 rounded-xl border border-slate-200 pl-8 lg:pl-9 pr-7 focus:outline-none focus:ring-1 focus:ring-emerald-500 focus:bg-white transition-all"
                     />
                     {growthSearchTerm && (
                       <button
@@ -3870,14 +3730,14 @@ export default function TargetAnalysis({
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       onClick={() => setCollapsedGroups([])}
-                      className="h-9 px-2.5 rounded-xl bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-700 hover:text-slate-900 border border-slate-200 transition-all cursor-pointer whitespace-nowrap"
+                      className="h-9 lg:h-10 px-2.5 lg:px-3.5 rounded-xl bg-white hover:bg-slate-50 text-[11px] lg:text-xs font-bold text-slate-700 hover:text-slate-900 border border-slate-200 transition-all cursor-pointer whitespace-nowrap"
                     >
                       <span className="sm:hidden">Mở hết</span>
                       <span className="hidden sm:inline">Mở rộng tất cả</span>
                     </button>
                     <button
                       onClick={() => setCollapsedGroups(['cao cấp', 'ngách', 'trung cấp', 'thấp cấp', 'total mcc', 'total ndfc'])}
-                      className="h-9 px-2.5 rounded-xl bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-700 hover:text-slate-900 border border-slate-200 transition-all cursor-pointer whitespace-nowrap"
+                      className="h-9 lg:h-10 px-2.5 lg:px-3.5 rounded-xl bg-white hover:bg-slate-50 text-[11px] lg:text-xs font-bold text-slate-700 hover:text-slate-900 border border-slate-200 transition-all cursor-pointer whitespace-nowrap"
                     >
                       <span className="sm:hidden">Thu gọn</span>
                       <span className="hidden sm:inline">Thu gọn tất cả</span>
@@ -4028,10 +3888,10 @@ export default function TargetAnalysis({
 
           if (filteredList.length === 0) {
             return (
-              <div className="mt-6 p-8 text-center bg-white rounded-2xl border-2 border-emerald-600 shadow-lg text-emerald-950">
-                <Info className="w-8 h-8 mx-auto mb-3 text-emerald-600" />
-                <h4 className="text-base font-bold text-emerald-950">Không tìm thấy dữ liệu thưởng năm</h4>
-                <p className="text-xs text-emerald-800 mt-1">
+              <div className="mt-4 p-8 text-center bg-white rounded-xl border border-slate-200 text-slate-700">
+                <Info className="w-7 h-7 mx-auto mb-2.5 text-slate-400" />
+                <h4 className="text-sm sm:text-base font-bold text-slate-900">Không tìm thấy dữ liệu thưởng năm</h4>
+                <p className="text-xs text-slate-500 mt-1">
                   {employeeNameFilter && employeeNameFilter !== 'Tất cả' 
                     ? `Không tìm thấy kết quả thưởng năm cho nhân viên "${employeeNameFilter}".` 
                     : 'Dữ liệu từ Sheet Thưởng Năm (cột A đến AM) chưa được tải hoặc không có hàng dữ liệu nhân sự.'}
@@ -4090,21 +3950,18 @@ export default function TargetAnalysis({
           const getRatingBadgeStyle = (letter: string): string => {
             const upper = letter.toUpperCase();
             if (upper === 'A' || upper.startsWith('A')) {
-              return 'bg-emerald-50 text-emerald-700 border-emerald-300';
+              return 'bg-emerald-50 text-emerald-700 border-emerald-200';
             }
-            if (upper === 'B+' || upper.includes('B+')) {
-              return 'bg-teal-50 text-teal-700 border-teal-300';
-            }
-            if (upper === 'B' || upper.includes('B')) {
-              return 'bg-blue-50 text-blue-700 border-blue-300';
+            if (upper === 'B+' || upper.includes('B+') || upper === 'B' || upper.includes('B')) {
+              return 'bg-slate-100 text-slate-700 border-slate-200';
             }
             if (upper === 'C' || upper.includes('C')) {
-              return 'bg-amber-50 text-amber-700 border-amber-300';
+              return 'bg-amber-50 text-amber-700 border-amber-200';
             }
             if (upper === 'D' || upper.includes('D')) {
-              return 'bg-rose-50 text-rose-700 border-rose-300';
+              return 'bg-rose-50 text-rose-700 border-rose-200';
             }
-            return 'bg-slate-100 text-slate-700 border-slate-300';
+            return 'bg-slate-50 text-slate-600 border-slate-200';
           };
 
           // Helper to get total numeric points for calculations & sorting
@@ -4253,40 +4110,37 @@ export default function TargetAnalysis({
           };
 
           return (
-            <div className="mt-3 sm:mt-5 space-y-4">
-              {/* Top Toolbar: 1 Single Horizontal Row */}
-              <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3 sm:p-4 flex items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0 shadow-2xs">
-                    <Award className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="text-xs sm:text-base font-black text-slate-900 leading-tight truncate">
-                      TIẾN ĐỘ THƯỞNG NĂM
-                    </h3>
-                    <p className="text-[10.5px] sm:text-[11px] text-slate-500 font-medium mt-0.5 truncate">
-                      {isEmployeeView 
-                        ? `Cá nhân • 9 nhóm chỉ tiêu` 
-                        : `${totalEmp} nhân sự • 9 nhóm chỉ tiêu`}
-                    </p>
-                  </div>
+            <div className="mt-3 sm:mt-4 space-y-4">
+              {/* Top Toolbar */}
+              <div className={`relative overflow-hidden bg-white rounded-xl border px-4 py-3 flex items-center justify-between gap-3 ${isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]' : 'border-slate-200'}`}>
+                <TetCardAccent position="top-right" className="opacity-45" />
+                <div className="min-w-0 relative z-10">
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-tight truncate flex items-center gap-2">
+                    {isTetTheme && <TetMiniLanternSVG className="w-4 h-5 shrink-0" />}
+                    <span>Tiến Độ Thưởng Năm</span>
+                  </h3>
+                  <p className="hidden">
+                    {isEmployeeView
+                      ? 'Cá nhân · 9 nhóm chỉ tiêu'
+                      : `${totalEmp} nhân sự · 9 nhóm chỉ tiêu`}
+                  </p>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setShowBonusScoringModal(true)}
-                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 min-h-[36px] sm:min-h-0 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-[11px] sm:text-xs font-bold shadow-xs transition-all cursor-pointer shrink-0 whitespace-nowrap active:scale-95"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] sm:min-h-[36px] bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                 >
-                  <Info className="w-3.5 h-3.5 shrink-0" />
-                  <span className="sm:hidden">Cơ Cấu Điểm</span>
-                  <span className="hidden sm:inline">Cơ Cấu Tính Điểm & Xếp Loại</span>
+                  <Info className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span className="sm:hidden">Cơ cấu điểm</span>
+                  <span className="hidden sm:inline">Cơ cấu tính điểm & xếp loại</span>
                 </button>
               </div>
 
               {isEmployeeView ? (
-                /* GIAO DIỆN NHÂN VIÊN: CHỈ HIỂN THỊ ĐÁNH GIÁ CÁ NHÂN, KHÔNG HIỂN THỊ KẾT QUẢ ĐỘI NGŨ */
+                /* GIAO DIỆN NHÂN VIÊN */
                 <>
-                  {/* MOBILE VIEW: GIỮ NGUYÊN 100% GIAO DIỆN HIỆN TẠI */}
+                  {/* MOBILE VIEW */}
                   <div className="block md:hidden space-y-4">
                     {filteredList.map((emp, idx) => {
                       const totalPointsVal = getEmpTotalPointsDisplay(emp);
@@ -4299,119 +4153,100 @@ export default function TargetAnalysis({
                       );
 
                       return (
-                        <div 
+                        <div
                           key={`emp-card-${emp.employeeName}-${idx}`}
-                          className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 w-full space-y-4"
+                          className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-200 overflow-hidden"
                         >
                           {/* Employee Header */}
-                          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                            <div className="flex items-center gap-2.5">
-                              <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-black text-xs shrink-0">
-                                <User className="w-4 h-4" />
-                              </div>
-                              <div>
-                                <h4 className="font-black text-slate-900 text-base leading-tight">
-                                  {emp.employeeName || 'Nhân viên'}
-                                </h4>
-                                <span className="text-[11px] font-bold text-slate-400">
-                                  Nhân viên bán hàng
-                                </span>
-                              </div>
+                          <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <h4 className="font-bold text-slate-900 text-base leading-tight truncate">
+                                {emp.employeeName || 'Nhân viên'}
+                              </h4>
+                              <span className="text-xs text-slate-500">
+                                Nhân viên bán hàng
+                              </span>
                             </div>
                           </div>
 
-                          {/* KẾT QUẢ ĐÁNH GIÁ */}
-                          <div className="bg-slate-50/90 rounded-xl p-3.5 sm:p-4 border border-slate-200/90">
-                            <div className="text-[11px] font-black uppercase tracking-wider text-slate-500 mb-2">
-                              KẾT QUẢ ĐÁNH GIÁ
+                          {/* Kết quả đánh giá */}
+                          <div className="grid grid-cols-2 divide-x divide-slate-200">
+                            <div className="px-4 py-3">
+                              <div className="text-xs text-slate-500 font-medium">Tổng điểm</div>
+                              <div className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-0.5">
+                                {totalPointsVal}
+                              </div>
                             </div>
-                            <div className="flex items-end justify-between">
-                              <div>
-                                <div className="text-3xl font-black text-slate-900 font-mono tracking-tight leading-none">
-                                  {totalPointsVal}
-                                </div>
-                                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mt-1.5">
-                                  TỔNG ĐIỂM
-                                </div>
-                              </div>
-                              <div className="flex flex-col items-end">
-                                <span className={`inline-flex items-center justify-center min-w-[42px] px-3 py-1 rounded-lg text-base font-black border shadow-2xs ${ratingBadgeClass}`}>
-                                  {ratingLetter}
-                                </span>
-                                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mt-1.5">
-                                  XẾP LOẠI
-                                </div>
-                              </div>
+                            <div className="px-4 py-3 flex flex-col justify-between items-start">
+                              <div className="text-xs text-slate-500 font-medium">Xếp loại</div>
+                              <span className={`inline-flex items-center justify-center min-w-[40px] px-2.5 py-0.5 rounded-md text-sm font-bold border mt-1 ${ratingBadgeClass}`}>
+                                {ratingLetter}
+                              </span>
                             </div>
                           </div>
 
-                          <div className="border-t border-slate-100" />
-
-                          {/* 9 NHÓM ĐÁNH GIÁ CHI TIẾT */}
-                          <div className="space-y-3.5">
-                            <div className="text-[11px] font-black uppercase tracking-wider text-slate-500">
-                              9 NHÓM CHỈ TIÊU CHI TIẾT
+                          {/* 9 nhóm chỉ tiêu chi tiết */}
+                          <div className="p-4 space-y-3">
+                            <div className="text-xs font-semibold text-slate-700">
+                              9 nhóm chỉ tiêu chi tiết
                             </div>
-                            {empProductGroups.map((g, gIdx) => {
-                              const displayName = getGroupDisplayName(g.groupName);
-                              const targetFormatted = g.target ? formatValue(g.target) : '0';
-                              const actualFormatted = g.actual ? formatValue(g.actual) : '0';
-                              const pctVal = g.completionRate * 100;
-                              const rateDisplay = pctVal.toFixed(1) + '%';
-                              const pointsDisplay = g.groupPoints !== undefined ? g.groupPoints.toLocaleString('vi-VN') : '0';
-                              const progressWidth = Math.min(100, Math.max(0, pctVal));
-                              const isFinished = pctVal >= 100;
+                            <div className="divide-y divide-slate-100">
+                              {empProductGroups.map((g, gIdx) => {
+                                const displayName = getGroupDisplayName(g.groupName);
+                                const targetFormatted = g.target ? formatValue(g.target) : '0';
+                                const actualFormatted = g.actual ? formatValue(g.actual) : '0';
+                                const pctVal = g.completionRate * 100;
+                                const rateDisplay = pctVal.toFixed(1) + '%';
+                                const pointsDisplay = g.groupPoints !== undefined ? g.groupPoints.toLocaleString('vi-VN') : '0';
+                                const progressWidth = Math.min(100, Math.max(0, pctVal));
+                                const isFinished = pctVal >= 100;
 
-                              return (
-                                <div key={`emp-single-grp-${gIdx}`} className="space-y-1.5 bg-slate-50/50 p-3 rounded-xl border border-slate-200/70">
-                                  {/* Row 1: [TÊN NHÓM] [ĐIỂM] */}
-                                  <div className="flex items-center justify-between">
-                                    <span className="font-bold text-slate-900 text-xs sm:text-[13px] tracking-tight">
-                                      {displayName}
-                                    </span>
-                                    <span className="font-black text-slate-900 text-xs sm:text-[13px] font-mono">
-                                      {pointsDisplay}
-                                    </span>
-                                  </div>
-
-                                  {/* Row 2: Chỉ tiêu [giá trị] • Thực hiện [giá trị] */}
-                                  <div className="text-[11px] text-slate-500 font-medium">
-                                    Chỉ tiêu <span className="text-slate-700 font-semibold">{targetFormatted}</span> • Thực hiện <span className="text-slate-800 font-bold">{actualFormatted}</span>
-                                  </div>
-
-                                  {/* Row 3: [PROGRESS BAR] [%] */}
-                                  <div className="flex items-center gap-3">
-                                    <div className="flex-1 bg-slate-200/80 h-2 sm:h-2.5 rounded-full overflow-hidden border border-slate-200/80">
-                                      <div 
-                                        className={`h-full rounded-full transition-all duration-300 ${
-                                          isFinished 
-                                            ? 'bg-emerald-500' 
-                                            : pctVal >= 80 
-                                            ? 'bg-teal-500' 
-                                            : pctVal >= 50 
-                                            ? 'bg-amber-500' 
-                                            : 'bg-rose-500'
-                                        }`}
-                                        style={{ width: `${progressWidth}%` }}
-                                      />
+                                return (
+                                  <div key={`emp-single-grp-${gIdx}`} className="py-2.5 first:pt-0 last:pb-0 space-y-1.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-semibold text-slate-900 text-xs sm:text-sm truncate">
+                                        {displayName}
+                                      </span>
+                                      <span className="font-bold text-slate-900 text-xs sm:text-sm font-mono tabular-nums shrink-0">
+                                        {pointsDisplay} điểm
+                                      </span>
                                     </div>
-                                    <span className={`text-[11px] sm:text-xs font-black font-mono shrink-0 min-w-[44px] text-right ${
-                                      isFinished ? 'text-emerald-700' : 'text-slate-700'
-                                    }`}>
-                                      {rateDisplay}
-                                    </span>
+
+                                    <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                                      Chỉ tiêu: <span className="text-slate-700 font-semibold">{targetFormatted}</span> · Thực hiện: <span className="text-slate-800 font-semibold">{actualFormatted}</span>
+                                    </div>
+
+                                    <div className="flex items-center gap-3">
+                                      <div className="flex-1 bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                                        <div
+                                          className={`h-full rounded-full transition-all duration-300 ${
+                                            isFinished
+                                              ? 'bg-emerald-600'
+                                              : pctVal >= 50
+                                              ? 'bg-amber-500'
+                                              : 'bg-rose-500'
+                                          }`}
+                                          style={{ width: `${progressWidth}%` }}
+                                        />
+                                      </div>
+                                      <span className={`text-xs font-bold font-mono tabular-nums shrink-0 min-w-[44px] text-right ${
+                                        isFinished ? 'text-emerald-700' : pctVal >= 50 ? 'text-slate-700' : 'text-rose-600'
+                                      }`}>
+                                        {rateDisplay}
+                                      </span>
+                                    </div>
                                   </div>
-                                </div>
-                              );
-                            })}
+                                );
+                              })}
+                            </div>
                           </div>
                         </div>
                       );
                     })}
                   </div>
 
-                  {/* WEB APP VIEW: TỐI ƯU GIAO DIỆN BẢNG & LƯỚI CHO DESKTOP */}
-                  <div className="hidden md:block space-y-6">
+                  {/* DESKTOP VIEW */}
+                  <div className="hidden md:block space-y-4">
                     {filteredList.map((emp, idx) => {
                       const totalPointsVal = getEmpTotalPointsDisplay(emp);
                       const ratingRaw = getEmpRatingDisplay(emp);
@@ -4424,58 +4259,49 @@ export default function TargetAnalysis({
                       const completedCount = empProductGroups.filter(g => (g.completionRate || 0) >= 1).length;
 
                       return (
-                        <div key={`emp-web-${emp.employeeName}-${idx}`} className="space-y-5">
-                          {/* Desktop Executive Cards */}
-                          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                            {/* Card 1: Nhân sự */}
-                            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex items-center gap-4">
-                              <div className="w-13 h-13 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-black text-xl shadow-2xs shrink-0">
-                                <User className="w-6 h-6" />
+                        <div key={`emp-web-${emp.employeeName}-${idx}`} className="space-y-4">
+                          {/* Flat Divided Executive Strip */}
+                          <div className="bg-white rounded-xl border border-slate-200 grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+                            <div className="p-5 flex items-center gap-3.5">
+                              <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                                <User className="w-5 h-5" />
                               </div>
-                              <div>
-                                <h3 className="font-black text-slate-900 text-xl md:text-2xl leading-tight">
+                              <div className="min-w-0">
+                                <h3 className="font-bold text-slate-900 text-lg leading-tight truncate">
                                   {emp.employeeName || 'Nhân viên'}
                                 </h3>
-                                <p className="text-xs md:text-sm font-bold text-slate-500 mt-1">
-                                  Nhân viên bán hàng • Đánh giá thưởng năm
-                                </p>
+                                <p className="text-xs text-slate-500 mt-0.5">Nhân viên bán hàng</p>
                               </div>
                             </div>
 
-                            {/* Card 2: Kết quả đánh giá */}
-                            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex items-center justify-between">
+                            <div className="p-5 flex items-center justify-between gap-4">
                               <div>
-                                <div className="text-xs md:text-sm font-black uppercase tracking-wider text-slate-500">
-                                  TỔNG ĐIỂM
-                                </div>
-                                <div className="text-4xl lg:text-5xl font-black text-slate-900 font-mono tracking-tight mt-1">
+                                <div className="text-xs font-medium text-slate-500">Tổng điểm</div>
+                                <div className="text-3xl font-bold text-slate-900 font-mono tabular-nums mt-0.5">
                                   {totalPointsVal}
                                 </div>
                               </div>
                               <div className="text-right">
-                                <div className="text-xs md:text-sm font-black uppercase tracking-wider text-slate-500 mb-1">
-                                  XẾP LOẠI
-                                </div>
-                                <span className={`inline-flex items-center justify-center min-w-[58px] px-4 py-1.5 rounded-xl text-xl font-black border shadow-2xs ${ratingBadgeClass}`}>
+                                <div className="text-xs font-medium text-slate-500 mb-1">Xếp loại</div>
+                                <span className={`inline-flex items-center justify-center min-w-[48px] px-3 py-1 rounded-lg text-lg font-bold border ${ratingBadgeClass}`}>
                                   {ratingLetter}
                                 </span>
                               </div>
                             </div>
 
-                            {/* Card 3: Thống kê hiệu suất */}
-                            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
-                              <div className="flex items-center justify-between text-xs md:text-sm font-bold">
-                                <span className="text-slate-500">Hoàn thành TB:</span>
-                                <span className="text-slate-900 font-mono text-base font-black">{avgComp.toFixed(1)}%</span>
+                            <div className="p-5 flex flex-col justify-center space-y-2.5">
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="text-slate-500 font-medium">Hoàn thành TB</span>
+                                <span className="text-slate-900 font-mono tabular-nums font-bold text-sm">{avgComp.toFixed(1)}%</span>
                               </div>
-                              <div className="flex items-center justify-between text-xs md:text-sm font-bold">
-                                <span className="text-slate-500">Số nhóm đạt chỉ tiêu:</span>
-                                <span className="text-emerald-700 font-black text-sm md:text-base">{completedCount} / {empProductGroups.length} nhóm</span>
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="text-slate-500 font-medium">Nhóm đạt chỉ tiêu</span>
+                                <span className="text-emerald-700 font-bold font-mono tabular-nums">{completedCount} / {empProductGroups.length} nhóm</span>
                               </div>
-                              <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden border border-slate-200/80">
+                              <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
                                 <div
                                   className={`h-full rounded-full transition-all duration-300 ${
-                                    avgComp >= 100 ? 'bg-emerald-500' : avgComp >= 80 ? 'bg-teal-500' : avgComp >= 50 ? 'bg-amber-500' : 'bg-rose-500'
+                                    avgComp >= 100 ? 'bg-emerald-600' : avgComp >= 50 ? 'bg-amber-500' : 'bg-rose-500'
                                   }`}
                                   style={{ width: `${Math.min(100, Math.max(0, avgComp))}%` }}
                                 />
@@ -4483,18 +4309,16 @@ export default function TargetAnalysis({
                             </div>
                           </div>
 
-                          {/* 9 Nhóm Chỉ Tiêu Chi Tiết - Grid 3 Cột Desktop */}
-                          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
-                            <div className="border-b border-slate-100 pb-3">
-                              <h4 className="font-black text-slate-900 text-lg md:text-xl uppercase tracking-tight">
-                                9 NHÓM CHỈ TIÊU CHI TIẾT
+                          {/* 9 Nhóm Chỉ Tiêu Chi Tiết */}
+                          <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+                            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                              <h4 className="font-bold text-slate-900 text-sm sm:text-base">
+                                9 nhóm chỉ tiêu chi tiết
                               </h4>
-                              <p className="text-xs md:text-sm text-slate-500 font-semibold mt-0.5">
-                                Chi tiết chỉ tiêu, số thực hiện, tỷ lệ hoàn thành và điểm số từng nhóm
-                              </p>
+                              <span className="text-xs text-slate-500">Điểm & tỷ lệ hoàn thành</span>
                             </div>
 
-                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                               {empProductGroups.map((g, gIdx) => {
                                 const displayName = getGroupDisplayName(g.groupName);
                                 const targetFormatted = g.target ? formatValue(g.target) : '0';
@@ -4506,30 +4330,30 @@ export default function TargetAnalysis({
                                 const isFinished = pctVal >= 100;
 
                                 return (
-                                  <div key={`web-emp-grp-${gIdx}`} className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-slate-50 transition-all space-y-2.5">
-                                    <div className="flex items-center justify-between">
-                                      <span className="font-black text-slate-900 text-sm md:text-base tracking-tight truncate mr-2" title={displayName}>
+                                  <div key={`web-emp-grp-${gIdx}`} className="p-3.5 rounded-lg border border-slate-200 bg-white space-y-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-bold text-slate-900 text-sm truncate" title={displayName}>
                                         {displayName}
                                       </span>
-                                      <span className="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-black text-xs md:text-sm font-mono shrink-0">
+                                      <span className="text-slate-900 font-bold text-xs font-mono tabular-nums shrink-0">
                                         {pointsDisplay} điểm
                                       </span>
                                     </div>
 
-                                    <div className="text-xs md:text-sm text-slate-600 font-medium">
-                                      Chỉ tiêu: <span className="text-slate-800 font-bold">{targetFormatted}</span> • Thực hiện: <span className="text-slate-900 font-black">{actualFormatted}</span>
+                                    <div className="text-xs text-slate-500 font-mono tabular-nums">
+                                      CT: <span className="text-slate-700 font-semibold">{targetFormatted}</span> · TH: <span className="text-slate-900 font-semibold">{actualFormatted}</span>
                                     </div>
 
-                                    <div className="flex items-center gap-2.5 pt-0.5">
-                                      <div className="flex-1 bg-slate-200/80 h-2.5 rounded-full overflow-hidden">
+                                    <div className="flex items-center gap-2.5">
+                                      <div className="flex-1 bg-slate-100 h-1.5 rounded-full overflow-hidden">
                                         <div
                                           className={`h-full rounded-full transition-all duration-300 ${
-                                            isFinished ? 'bg-emerald-500' : pctVal >= 80 ? 'bg-teal-500' : pctVal >= 50 ? 'bg-amber-500' : 'bg-rose-500'
+                                            isFinished ? 'bg-emerald-600' : pctVal >= 50 ? 'bg-amber-500' : 'bg-rose-500'
                                           }`}
                                           style={{ width: `${progressWidth}%` }}
                                         />
                                       </div>
-                                      <span className={`text-xs md:text-sm font-black font-mono shrink-0 ${isFinished ? 'text-emerald-700' : 'text-slate-800'}`}>
+                                      <span className={`text-xs font-bold font-mono tabular-nums shrink-0 ${isFinished ? 'text-emerald-700' : pctVal >= 50 ? 'text-slate-700' : 'text-rose-600'}`}>
                                         {rateDisplay}
                                       </span>
                                     </div>
@@ -4544,607 +4368,393 @@ export default function TargetAnalysis({
                   </div>
                 </>
               ) : (
-                /* GIAO DIỆN QUẢN LÝ / GIÁM SÁT: HIỂN THỊ ĐẦY ĐỦ TỔNG QUAN ĐỘI NGŨ */
+                /* GIAO DIỆN QUẢN LÝ / GIÁM SÁT */
                 <>
-                  {/* MOBILE VIEW (GIỮ NGUYÊN 100% GIAO DIỆN HIỆN TẠI) */}
+                  {/* MOBILE VIEW */}
                   <div className="block md:hidden space-y-4">
-                    {/* 1. CARD TỔNG QUAN ĐỘI NGŨ */}
-                    <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-4">
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <div className="text-[11px] font-black uppercase tracking-wider text-slate-500">
-                          KẾT QUẢ ĐỘI NGŨ
-                        </div>
-                        <div className="text-sm font-bold text-emerald-800 mt-0.5">
-                          {totalEmp} nhân sự
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-2xl sm:text-3xl font-black text-slate-900 font-mono tracking-tight leading-none">
-                          {teamAvgPointsDisplay}
-                        </div>
-                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mt-1">
-                          Tổng điểm trung bình
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="border-t border-slate-100" />
-
-                    {/* Phân bố xếp loại A / B+ / B / C / D */}
-                    <div>
-                      <div className="text-[11px] font-bold text-slate-600 mb-2">
-                        Phân bố xếp loại nhân sự:
-                      </div>
-                      <div className="grid grid-cols-5 gap-1.5 sm:gap-2.5">
-                        {/* A */}
-                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2 sm:p-2.5 text-center">
-                          <div className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-emerald-700 text-white text-xs font-black mb-1 shadow-2xs">
-                            A
-                          </div>
-                          <div className="text-base sm:text-lg font-black text-emerald-950 font-mono leading-tight">
-                            {ratingStats.A.count}
-                          </div>
-                          <div className="text-[10px] sm:text-[10.5px] font-bold text-emerald-700 mt-0.5">
-                            {ratingStats.A.pct}%
-                          </div>
-                        </div>
-
-                        {/* B+ */}
-                        <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-2 sm:p-2.5 text-center">
-                          <div className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-teal-700 text-white text-xs font-black mb-1 shadow-2xs">
-                            B+
-                          </div>
-                          <div className="text-base sm:text-lg font-black text-teal-950 font-mono leading-tight">
-                            {ratingStats['B+'].count}
-                          </div>
-                          <div className="text-[10px] sm:text-[10.5px] font-bold text-teal-700 mt-0.5">
-                            {ratingStats['B+'].pct}%
-                          </div>
-                        </div>
-
-                        {/* B */}
-                        <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-2 sm:p-2.5 text-center">
-                          <div className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-blue-700 text-white text-xs font-black mb-1 shadow-2xs">
-                            B
-                          </div>
-                          <div className="text-base sm:text-lg font-black text-blue-950 font-mono leading-tight">
-                            {ratingStats.B.count}
-                          </div>
-                          <div className="text-[10px] sm:text-[10.5px] font-bold text-blue-700 mt-0.5">
-                            {ratingStats.B.pct}%
-                          </div>
-                        </div>
-
-                        {/* C */}
-                        <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-2 sm:p-2.5 text-center">
-                          <div className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-amber-600 text-white text-xs font-black mb-1 shadow-2xs">
-                            C
-                          </div>
-                          <div className="text-base sm:text-lg font-black text-amber-950 font-mono leading-tight">
-                            {ratingStats.C.count}
-                          </div>
-                          <div className="text-[10px] sm:text-[10.5px] font-bold text-amber-700 mt-0.5">
-                            {ratingStats.C.pct}%
-                          </div>
-                        </div>
-
-                        {/* D */}
-                        <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-2 sm:p-2.5 text-center">
-                          <div className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-rose-600 text-white text-xs font-black mb-1 shadow-2xs">
-                            D
-                          </div>
-                          <div className="text-base sm:text-lg font-black text-rose-950 font-mono leading-tight">
-                            {ratingStats.D.count}
-                          </div>
-                          <div className="text-[10px] sm:text-[10.5px] font-bold text-rose-700 mt-0.5">
-                            {ratingStats.D.pct}%
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 2. HIỆU SUẤT THEO 9 NHÓM (BIỂU ĐỒ / PROGRESS LIST MOBILE) */}
-                  <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h4 className="font-black text-slate-900 text-sm sm:text-base uppercase tracking-tight">
-                          HIỆU SUẤT THEO 9 NHÓM
-                        </h4>
-                        <p className="text-[11px] text-slate-500 font-medium mt-0.5">
-                          Điểm & tỷ lệ hoàn thành trung bình toàn đội
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="space-y-3.5 pt-1">
-                      {teamGroupStats.map((grp, gIdx) => {
-                        const pctVal = grp.avgRatePct;
-                        const progressWidth = Math.min(100, Math.max(0, pctVal));
-                        const isFinished = pctVal >= 100;
-
-                        return (
-                          <div key={`team-grp-${gIdx}`} className="space-y-1.5">
-                            {/* Dòng 1: [Tên nhóm] [Điểm TB] */}
-                            <div className="flex items-center justify-between">
-                              <span className="font-bold text-slate-900 text-xs sm:text-[13px] tracking-tight">
-                                {grp.name}
-                              </span>
-                              <span className="font-black text-slate-900 text-xs sm:text-[13px] font-mono">
-                                {grp.displayPoints}
-                              </span>
-                            </div>
-
-                            {/* Dòng 2: [Progress Bar] [% Hoàn thành TB] */}
-                            <div className="flex items-center gap-3">
-                              <div className="flex-1 bg-slate-100 h-2 sm:h-2.5 rounded-full overflow-hidden border border-slate-200/80">
-                                <div 
-                                  className={`h-full rounded-full transition-all duration-300 ${
-                                    isFinished 
-                                      ? 'bg-emerald-500' 
-                                      : pctVal >= 80 
-                                      ? 'bg-teal-500' 
-                                      : pctVal >= 50 
-                                      ? 'bg-amber-500' 
-                                      : 'bg-rose-500'
-                                  }`}
-                                  style={{ width: `${progressWidth}%` }}
-                                />
-                              </div>
-                              <span className={`text-[11px] sm:text-xs font-black font-mono shrink-0 min-w-[44px] text-right ${
-                                isFinished ? 'text-emerald-700' : 'text-slate-700'
-                              }`}>
-                                {grp.displayRate}
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* 3. KHU VỰC CẦN QUAN TÂM */}
-                  {attentionList.length > 0 && (
-                    <div className="bg-white rounded-2xl border border-rose-200/90 shadow-xs p-4 sm:p-5 space-y-3">
-                      <div className="flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
-                          <AlertTriangle className="w-3.5 h-3.5" />
-                        </div>
+                    {/* 1. Kết quả đội ngũ */}
+                    <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3.5">
+                      <div className="flex items-start justify-between gap-3">
                         <div>
-                          <h4 className="font-black text-slate-900 text-sm sm:text-base uppercase tracking-tight">
-                            CẦN QUAN TÂM
-                          </h4>
-                          <p className="text-[11px] text-slate-500 font-medium">
-                            Top nhân sự có tổng điểm thấp nhất cần hỗ trợ
-                          </p>
+                          <div className="text-xs font-semibold text-slate-700">
+                            Kết quả đội ngũ
+                          </div>
+                          <div className="hidden">
+                            {totalEmp} nhân sự
+                          </div>
+                        </div>
+                        <div className="hidden">
+                          <div className="text-2xl font-bold text-slate-900 font-mono tabular-nums leading-none">
+                            {teamAvgPointsDisplay}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-1">
+                            Điểm trung bình
+                          </div>
                         </div>
                       </div>
 
-                      <div className="space-y-2 pt-1">
-                        {attentionList.map((emp, idx) => {
-                          const totalPts = getEmpTotalPointsDisplay(emp);
-                          const ratingLetter = formatRatingLetter(getEmpRatingDisplay(emp));
-                          const avgComp = getEmpAvgCompletionRate(emp).toFixed(0) + '%';
-                          const isD = ratingLetter.includes('D');
+                      <div className="hidden">
+                        {[
+                          { label: 'A', data: ratingStats.A, color: 'text-emerald-700' },
+                          { label: 'B+', data: ratingStats['B+'], color: 'text-slate-900' },
+                          { label: 'B', data: ratingStats.B, color: 'text-slate-900' },
+                          { label: 'C', data: ratingStats.C, color: 'text-amber-700' },
+                          { label: 'D', data: ratingStats.D, color: 'text-rose-600' },
+                        ].map((item) => (
+                          <div key={`mob-stat-${item.label}`} className="py-2.5 px-1 text-center">
+                            <div className="text-[11px] font-semibold text-slate-500">{item.label}</div>
+                            <div className={`text-base font-bold font-mono tabular-nums mt-0.5 ${item.color}`}>
+                              {item.data.count}
+                            </div>
+                            <div className="text-[10px] text-slate-400 font-mono tabular-nums">
+                              {item.data.pct}%
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 2. Tỉ Lệ Hoàn Thành Toàn Đội */}
+                    <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+                      <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+                        <h4 className="font-bold text-slate-900 text-sm">
+                          Tỉ Lệ Hoàn Thành Toàn Đội
+                        </h4>
+                        
+                      </div>
+
+                      <div className="divide-y divide-slate-100">
+                        {teamGroupStats.map((grp, gIdx) => {
+                          const pctVal = grp.avgRatePct;
+                          const progressWidth = Math.min(100, Math.max(0, pctVal));
+                          const isFinished = pctVal >= 100;
 
                           return (
-                            <div
-                              key={`attn-${emp.employeeName}-${idx}`}
-                              onClick={() => setSelectedBonusEmployee(emp)}
-                              className="flex items-center justify-between p-3 rounded-xl border border-slate-200/90 bg-slate-50/50 hover:bg-rose-50/40 hover:border-rose-300 transition-all cursor-pointer active:scale-[0.99]"
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${isD ? 'bg-rose-500 ring-2 ring-rose-200' : 'bg-amber-500 ring-2 ring-amber-200'}`} />
+                            <div key={`team-grp-${gIdx}`} className="py-2.5 first:pt-0.5 last:pb-0.5 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-slate-800 text-xs truncate">
+                                  {grp.name}
+                                </span>
+                                <span className="hidden">
+                                  {grp.displayPoints}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-3">
+                                <div className="flex-1 bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-300 ${
+                                      isFinished
+                                        ? 'bg-emerald-600'
+                                        : pctVal >= 50
+                                        ? 'bg-amber-500'
+                                        : 'bg-rose-500'
+                                    }`}
+                                    style={{ width: `${progressWidth}%` }}
+                                  />
+                                </div>
+                                <span className={`text-xs font-bold font-mono tabular-nums shrink-0 min-w-[44px] text-right ${
+                                  isFinished ? 'text-emerald-700' : pctVal >= 50 ? 'text-slate-700' : 'text-rose-600'
+                                }`}>
+                                  {grp.displayRate}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 3. Cần quan tâm */}
+                    {attentionList.length > 0 && (
+                      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5">
+                        <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+                          <h4 className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                            <span>Điểm Thấp Nhất</span>
+                          </h4>
+                          
+                        </div>
+
+                        <div className="divide-y divide-slate-100">
+                          {attentionList.map((emp, idx) => {
+                            const totalPts = getEmpTotalPointsDisplay(emp);
+                            const ratingLetter = formatRatingLetter(getEmpRatingDisplay(emp));
+                            const avgComp = getEmpAvgCompletionRate(emp).toFixed(0) + '%';
+                            const isD = ratingLetter.includes('D');
+
+                            return (
+                              <button
+                                key={`attn-${emp.employeeName}-${idx}`}
+                                type="button"
+                                onClick={() => setSelectedBonusEmployee(emp)}
+                                className="w-full py-2.5 first:pt-1 last:pb-1 flex items-center justify-between text-left hover:bg-slate-50/70 transition-colors cursor-pointer"
+                              >
                                 <div className="min-w-0">
-                                  <div className="font-black text-slate-900 text-xs sm:text-sm truncate">
+                                  <div className="font-semibold text-slate-900 text-xs sm:text-sm truncate">
                                     {emp.employeeName}
                                   </div>
-                                  <div className="text-[11px] text-slate-500 font-medium">
-                                    Xếp loại <span className={`font-black ${isD ? 'text-rose-600' : ratingLetter === 'B+' ? 'text-teal-600' : ratingLetter === 'B' ? 'text-blue-600' : ratingLetter === 'A' ? 'text-emerald-600' : 'text-amber-600'}`}>{ratingLetter}</span> • Hoàn thành TB: <span className="font-bold text-slate-700">{avgComp}</span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-2 shrink-0 ml-3">
-                                <span className="font-black text-slate-900 text-sm font-mono">
-                                  {totalPts}
-                                </span>
-                                <ChevronRight className="w-4 h-4 text-slate-400" />
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* 4. DANH SÁCH NHÂN VIÊN */}
-                  <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-3.5 sm:p-5 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <h4 className="font-black text-slate-900 text-xs sm:text-base uppercase tracking-tight">
-                        DANH SÁCH NHÂN VIÊN
-                      </h4>
-                      <span className="text-[11px] text-slate-500 font-semibold font-tabular">
-                        {displayedEmployeeList.length} / {totalEmp} nhân sự
-                      </span>
-                    </div>
-
-                    {/* Search & Single-Row Rating Filter Toolbar */}
-                    <div className="space-y-2">
-                      {/* Ô tìm kiếm */}
-                      <div className="relative">
-                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={bonusSearchKeyword}
-                          onChange={(e) => setBonusSearchKeyword(e.target.value)}
-                          placeholder="Tìm nhân viên..."
-                          className="w-full h-9 pl-9 pr-8 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-all"
-                        />
-                        {bonusSearchKeyword && (
-                          <button
-                            type="button"
-                            onClick={() => setBonusSearchKeyword('')}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Bộ lọc Xếp loại Pills (1 hàng ngang) */}
-                      <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                        <button
-                          type="button"
-                          onClick={() => setBonusRatingFilter('all')}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-                            bonusRatingFilter === 'all'
-                              ? 'bg-slate-800 text-white shadow-2xs'
-                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                          }`}
-                        >
-                          Tất cả ({totalEmp})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setBonusRatingFilter('A')}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-black transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-                            bonusRatingFilter === 'A'
-                              ? 'bg-emerald-700 text-white shadow-2xs'
-                              : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
-                          }`}
-                        >
-                          A ({ratingStats.A.count})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setBonusRatingFilter('B+')}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-black transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-                            bonusRatingFilter === 'B+'
-                              ? 'bg-teal-700 text-white shadow-2xs'
-                              : 'bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100'
-                          }`}
-                        >
-                          B+ ({ratingStats['B+'].count})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setBonusRatingFilter('B')}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-black transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-                            bonusRatingFilter === 'B'
-                              ? 'bg-blue-700 text-white shadow-2xs'
-                              : 'bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100'
-                          }`}
-                        >
-                          B ({ratingStats.B.count})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setBonusRatingFilter('C')}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-black transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-                            bonusRatingFilter === 'C'
-                              ? 'bg-amber-600 text-white shadow-2xs'
-                              : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
-                          }`}
-                        >
-                          C ({ratingStats.C.count})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setBonusRatingFilter('D')}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-black transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-                            bonusRatingFilter === 'D'
-                              ? 'bg-rose-600 text-white shadow-2xs'
-                              : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
-                          }`}
-                        >
-                          D ({ratingStats.D.count})
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Danh sách Employee Cards */}
-                    {displayedEmployeeList.length === 0 ? (
-                      <div className="p-6 text-center text-slate-500 text-xs font-medium">
-                        Không tìm thấy nhân viên phù hợp với bộ lọc.
-                      </div>
-                    ) : (
-                      <div className="space-y-2.5 pt-1">
-                        {displayedEmployeeList.map((emp, idx) => {
-                          const totalPointsVal = getEmpTotalPointsDisplay(emp);
-                          const ratingLetter = formatRatingLetter(getEmpRatingDisplay(emp));
-                          const ratingBadgeClass = getRatingBadgeStyle(ratingLetter);
-                          const avgComp = getEmpAvgCompletionRate(emp).toFixed(0) + '%';
-
-                          return (
-                            <div
-                              key={`emp-row-${emp.employeeName}-${idx}`}
-                              onClick={() => setSelectedBonusEmployee(emp)}
-                              className="p-3.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/20 bg-white shadow-2xs transition-all cursor-pointer active:scale-[0.99] space-y-2"
-                            >
-                              <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-2.5">
-                                  <div className="w-7 h-7 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center font-black text-xs shrink-0">
-                                    {idx + 1}
-                                  </div>
-                                  <div>
-                                    <h5 className="font-black text-slate-900 text-sm leading-tight">
-                                      {emp.employeeName || 'Nhân viên'}
-                                    </h5>
-                                    <span className="text-[10.5px] font-bold text-slate-400">
-                                      Nhân viên bán hàng
-                                    </span>
+                                  <div className="text-[11px] text-slate-500 mt-0.5">
+                                    Xếp loại <span className={`font-semibold ${isD ? 'text-rose-600' : 'text-slate-700'}`}>{ratingLetter}</span> · Hoàn thành TB: <span className="font-semibold text-slate-700 font-mono tabular-nums">{avgComp}</span>
                                   </div>
                                 </div>
 
-                                <div className="text-right">
-                                  <span className="text-base sm:text-lg font-black text-slate-900 font-mono tracking-tight">
-                                    {totalPointsVal}
+                                <div className="flex items-center gap-1.5 shrink-0 ml-3">
+                                  <span className="font-bold text-slate-900 text-sm font-mono tabular-nums">
+                                    {totalPts}
                                   </span>
+                                  <ChevronRight className="w-4 h-4 text-slate-400" />
                                 </div>
-                              </div>
-
-                              <div className="flex items-center justify-between pt-1 border-t border-slate-100/80">
-                                <div className="flex items-center gap-2">
-                                  <span className={`inline-flex items-center justify-center px-2 py-0.5 rounded-md text-xs font-black border ${ratingBadgeClass}`}>
-                                    {ratingLetter}
-                                  </span>
-                                  <span className="text-[11px] text-slate-500 font-medium">
-                                    Hoàn thành TB: <span className="font-bold text-slate-700">{avgComp}</span>
-                                  </span>
-                                </div>
-
-                                <div className="flex items-center gap-1 text-emerald-700 text-xs font-bold">
-                                  <span>Xem chi tiết</span>
-                                  <ChevronRight className="w-3.5 h-3.5" />
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
-                  </div>
-                </div>
 
-                {/* ========================================================================= */}
-                {/* WEB APP VIEW (TỐI ƯU HÓA HOÀN TOÀN CHO GIAO DIỆN DESKTOP / TRÌNH CHIẾU / HỌP) */}
-                {/* ========================================================================= */}
-                <div className="hidden md:block space-y-6">
-                  {/* HÀNG 1: TỔNG QUAN ĐỘI NGŨ & HIỆU SUẤT 9 NHÓM (2 CỘT CÂN ĐỐI) */}
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                    {/* Cột Trái (lg:col-span-5): Kết Quả Đội Ngũ + Cần Quan Tâm */}
-                    <div className="lg:col-span-5 space-y-5">
-                      {/* Card Kết Quả Đội Ngũ */}
-                      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
-                        <div className="flex items-start justify-between">
-                          <div>
-                            <div className="text-sm md:text-base font-black uppercase tracking-wider text-slate-600">
-                              KẾT QUẢ ĐỘI NGŨ
-                            </div>
-                            <div className="text-base md:text-lg font-bold text-emerald-800 mt-1">
-                              Quy mô: <span className="text-slate-900 font-black">{totalEmp}</span> nhân sự
-                            </div>
-                          </div>
-                          <div className="text-right">
-                            <div className="text-4xl lg:text-5xl font-black text-slate-900 font-mono tracking-tight leading-none">
-                              {teamAvgPointsDisplay}
-                            </div>
-                            <div className="text-xs md:text-sm font-bold uppercase tracking-wider text-slate-500 mt-1.5">
-                              Điểm trung bình đội ngũ
-                            </div>
-                          </div>
+                    {/* 4. Danh sách nhân viên */}
+                    <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="font-bold text-slate-900 text-sm">
+                          Danh sách nhân viên
+                        </h4>
+                        <span className="hidden">
+                          {displayedEmployeeList.length} / {totalEmp}
+                        </span>
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="hidden">
+                          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={bonusSearchKeyword}
+                            onChange={(e) => setBonusSearchKeyword(e.target.value)}
+                            placeholder="Tìm nhân viên..."
+                            className="w-full h-9 pl-9 pr-8 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-all"
+                          />
+                          {bonusSearchKeyword && (
+                            <button
+                              type="button"
+                              onClick={() => setBonusSearchKeyword('')}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
 
-                        <div className="border-t border-slate-100" />
-
-                        {/* Phân bố xếp loại */}
-                        <div>
-                          <div className="text-sm md:text-base font-black text-slate-700 mb-3">
-                            Phân bố xếp loại nhân sự:
-                          </div>
-                          <div className="grid grid-cols-5 gap-2 sm:gap-2.5">
-                            {/* A */}
-                            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5 sm:p-3 text-center transition-all hover:bg-emerald-50">
-                              <div className="inline-flex items-center justify-center w-8 h-8 md:w-9 md:h-9 rounded-lg bg-emerald-700 text-white text-sm md:text-base font-black mb-1.5 shadow-2xs">
-                                A
-                              </div>
-                              <div className="text-xl sm:text-2xl lg:text-3xl font-black text-emerald-950 font-mono leading-tight">
-                                {ratingStats.A.count}
-                              </div>
-                              <div className="text-xs md:text-sm font-bold text-emerald-700 mt-0.5">
-                                {ratingStats.A.pct}%
-                              </div>
-                            </div>
-
-                            {/* B+ */}
-                            <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-2.5 sm:p-3 text-center transition-all hover:bg-teal-50">
-                              <div className="inline-flex items-center justify-center w-8 h-8 md:w-9 md:h-9 rounded-lg bg-teal-700 text-white text-sm md:text-base font-black mb-1.5 shadow-2xs">
-                                B+
-                              </div>
-                              <div className="text-xl sm:text-2xl lg:text-3xl font-black text-teal-950 font-mono leading-tight">
-                                {ratingStats['B+'].count}
-                              </div>
-                              <div className="text-xs md:text-sm font-bold text-teal-700 mt-0.5">
-                                {ratingStats['B+'].pct}%
-                              </div>
-                            </div>
-
-                            {/* B */}
-                            <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-2.5 sm:p-3 text-center transition-all hover:bg-blue-50">
-                              <div className="inline-flex items-center justify-center w-8 h-8 md:w-9 md:h-9 rounded-lg bg-blue-700 text-white text-sm md:text-base font-black mb-1.5 shadow-2xs">
-                                B
-                              </div>
-                              <div className="text-xl sm:text-2xl lg:text-3xl font-black text-blue-950 font-mono leading-tight">
-                                {ratingStats.B.count}
-                              </div>
-                              <div className="text-xs md:text-sm font-bold text-blue-700 mt-0.5">
-                                {ratingStats.B.pct}%
-                              </div>
-                            </div>
-
-                            {/* C */}
-                            <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-2.5 sm:p-3 text-center transition-all hover:bg-amber-50">
-                              <div className="inline-flex items-center justify-center w-8 h-8 md:w-9 md:h-9 rounded-lg bg-amber-600 text-white text-sm md:text-base font-black mb-1.5 shadow-2xs">
-                                C
-                              </div>
-                              <div className="text-xl sm:text-2xl lg:text-3xl font-black text-amber-950 font-mono leading-tight">
-                                {ratingStats.C.count}
-                              </div>
-                              <div className="text-xs md:text-sm font-bold text-amber-700 mt-0.5">
-                                {ratingStats.C.pct}%
-                              </div>
-                            </div>
-
-                            {/* D */}
-                            <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-2.5 sm:p-3 text-center transition-all hover:bg-rose-50">
-                              <div className="inline-flex items-center justify-center w-8 h-8 md:w-9 md:h-9 rounded-lg bg-rose-600 text-white text-sm md:text-base font-black mb-1.5 shadow-2xs">
-                                D
-                              </div>
-                              <div className="text-xl sm:text-2xl lg:text-3xl font-black text-rose-950 font-mono leading-tight">
-                                {ratingStats.D.count}
-                              </div>
-                              <div className="text-xs md:text-sm font-bold text-rose-700 mt-0.5">
-                                {ratingStats.D.pct}%
-                              </div>
-                            </div>
-                          </div>
+                        <div className="flex flex-nowrap items-center justify-between gap-0.5 p-1 bg-slate-100 rounded-lg overflow-x-auto no-scrollbar">
+                          {[
+                            { id: 'all' as const, label: `Tất cả (${totalEmp})` },
+                            { id: 'A' as const, label: `A (${ratingStats.A.count})` },
+                            { id: 'B+' as const, label: `B+ (${ratingStats['B+'].count})` },
+                            { id: 'B' as const, label: `B (${ratingStats.B.count})` },
+                            { id: 'C' as const, label: `C (${ratingStats.C.count})` },
+                            { id: 'D' as const, label: `D (${ratingStats.D.count})` },
+                          ].map((f) => (
+                            <button
+                              key={`mob-filter-${f.id}`}
+                              type="button"
+                              onClick={() => setBonusRatingFilter(f.id)}
+                              className={`px-2 py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                                bonusRatingFilter === f.id
+                                  ? 'bg-white text-slate-900 shadow-2xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              {f.label}
+                            </button>
+                          ))}
                         </div>
                       </div>
 
-                      {/* Card Cần Quan Tâm */}
-                      {attentionList.length > 0 && (
-                        <div className="bg-white rounded-2xl border border-rose-200 shadow-xs p-5 space-y-3.5">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2.5">
-                              <div className="w-8 h-8 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
-                                <AlertTriangle className="w-4 h-4 md:w-5 md:h-5" />
-                              </div>
-                              <div>
-                                <h4 className="font-black text-slate-900 text-base md:text-lg uppercase tracking-tight">
-                                  CẦN QUAN TÂM
-                                </h4>
-                                <p className="text-xs md:text-sm text-slate-500 font-semibold">
-                                  Top nhân sự điểm thấp cần hỗ trợ thúc đẩy
-                                </p>
-                              </div>
-                            </div>
-                            <span className="px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 text-xs md:text-sm font-black">
-                              {attentionList.length} nhân sự
-                            </span>
-                          </div>
+                      {displayedEmployeeList.length === 0 ? (
+                        <div className="p-6 text-center text-slate-500 text-xs">
+                          Không tìm thấy nhân viên phù hợp với bộ lọc.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {displayedEmployeeList.map((emp, idx) => {
+                            const totalPointsVal = getEmpTotalPointsDisplay(emp);
+                            const ratingLetter = formatRatingLetter(getEmpRatingDisplay(emp));
+                            const ratingBadgeClass = getRatingBadgeStyle(ratingLetter);
+                            const avgComp = getEmpAvgCompletionRate(emp).toFixed(0) + '%';
 
-                          <div className="space-y-2">
-                            {attentionList.map((emp, idx) => {
-                              const totalPts = getEmpTotalPointsDisplay(emp);
-                              const ratingLetter = formatRatingLetter(getEmpRatingDisplay(emp));
-                              const avgComp = getEmpAvgCompletionRate(emp).toFixed(0) + '%';
-                              const isD = ratingLetter.includes('D');
-
-                              return (
-                                <div
-                                  key={`attn-web-${emp.employeeName}-${idx}`}
-                                  onClick={() => setSelectedBonusEmployee(emp)}
-                                  className="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-rose-50/40 hover:border-rose-300 transition-all cursor-pointer group"
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <span className={`w-3 h-3 rounded-full shrink-0 ${isD ? 'bg-rose-500 ring-2 ring-rose-200' : 'bg-amber-500 ring-2 ring-amber-200'}`} />
-                                    <div className="min-w-0">
-                                      <div className="font-black text-slate-900 text-sm md:text-base truncate group-hover:text-rose-700 transition-colors">
-                                        {emp.employeeName}
-                                      </div>
-                                      <div className="text-xs md:text-sm text-slate-600 font-medium">
-                                        Xếp loại <span className={`font-black ${isD ? 'text-rose-600' : ratingLetter === 'B+' ? 'text-teal-600' : ratingLetter === 'B' ? 'text-blue-600' : ratingLetter === 'A' ? 'text-emerald-600' : 'text-amber-600'}`}>{ratingLetter}</span> • Hoàn thành TB: <span className="font-bold text-slate-800">{avgComp}</span>
-                                      </div>
-                                    </div>
+                            return (
+                              <button
+                                key={`emp-row-${emp.employeeName}-${idx}`}
+                                type="button"
+                                onClick={() => setSelectedBonusEmployee(emp)}
+                                className="w-full py-3 first:pt-1 last:pb-1 flex items-center justify-between text-left hover:bg-slate-50/70 transition-colors cursor-pointer"
+                              >
+                                <div className="min-w-0 space-y-1">
+                                  <div className="font-semibold text-slate-900 text-sm truncate">
+                                    {emp.employeeName || 'Nhân viên'}
                                   </div>
-
-                                  <div className="flex items-center gap-2.5 shrink-0 ml-3">
-                                    <span className="font-black text-slate-900 text-base md:text-lg font-mono">
-                                      {totalPts}
+                                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                                    <span className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded text-[11px] font-bold border ${ratingBadgeClass}`}>
+                                      {ratingLetter}
                                     </span>
-                                    <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-rose-600 transition-colors" />
+                                    <span className="font-mono tabular-nums">
+                                      TB: <strong className="text-slate-700">{avgComp}</strong>
+                                    </span>
                                   </div>
                                 </div>
-                              );
-                            })}
-                          </div>
+
+                                <div className="flex items-center gap-2 shrink-0 ml-3">
+                                  <span className="text-base font-bold text-slate-900 font-mono tabular-nums">
+                                    {totalPointsVal}
+                                  </span>
+                                  <ChevronRight className="w-4 h-4 text-slate-400" />
+                                </div>
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
+                  </div>
 
-                    {/* Cột Phải (lg:col-span-7): Hiệu Suất Theo 9 Nhóm Toàn Đội */}
-                    <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-col justify-between">
-                      <div>
-                        <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-3.5">
-                          <div>
-                            <h4 className="font-black text-slate-900 text-lg md:text-xl uppercase tracking-tight">
-                              HIỆU SUẤT THEO 9 NHÓM SẢN PHẨM
-                            </h4>
-                            <p className="text-xs md:text-sm text-slate-500 font-semibold mt-0.5">
-                              Tỷ lệ hoàn thành và điểm số trung bình toàn đội
-                            </p>
+                  {/* DESKTOP VIEW */}
+                  <div className="hidden md:block space-y-4">
+                    {/* HÀNG 1: TỔNG QUAN ĐỘI NGŨ & HIỆU SUẤT 9 NHÓM */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+                      {/* Cột Trái (lg:col-span-5) */}
+                      <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 flex flex-col divide-y divide-slate-200">
+                        {/* Kết quả đội ngũ + phân bố xếp loại */}
+                        <div className="p-4 sm:p-5 space-y-4">
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <h4 className="text-sm sm:text-base font-bold text-slate-900">
+                                Kết quả đội ngũ
+                              </h4>
+                              <p className="hidden">
+                                {totalEmp} nhân sự
+                              </p>
+                            </div>
+                            <div className="hidden">
+                              <div className="text-3xl font-bold text-slate-900 font-mono tabular-nums leading-none">
+                                {teamAvgPointsDisplay}
+                              </div>
+                              <div className="text-[11px] text-slate-500 mt-1">
+                                Điểm trung bình
+                              </div>
+                            </div>
                           </div>
-                          <span className="px-3 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-black text-xs md:text-sm font-mono">
-                            9 NHÓM
+
+                          <div className="hidden">
+                            {[
+                              { label: 'A', data: ratingStats.A, color: 'text-emerald-700' },
+                              { label: 'B+', data: ratingStats['B+'], color: 'text-slate-900' },
+                              { label: 'B', data: ratingStats.B, color: 'text-slate-900' },
+                              { label: 'C', data: ratingStats.C, color: 'text-amber-700' },
+                              { label: 'D', data: ratingStats.D, color: 'text-rose-600' },
+                            ].map((item) => (
+                              <div key={`desk-stat-${item.label}`} className="py-3 px-2 text-center">
+                                <div className="text-xs font-semibold text-slate-500">{item.label}</div>
+                                <div className={`text-xl font-bold font-mono tabular-nums mt-1 ${item.color}`}>
+                                  {item.data.count}
+                                </div>
+                                <div className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+                                  {item.data.pct}%
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Cần quan tâm */}
+                        {attentionList.length > 0 && (
+                          <div className="p-4 sm:p-5 space-y-2.5 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                Cần quan tâm
+                              </span>
+                              
+                            </div>
+
+                            <div className="divide-y divide-slate-100">
+                              {attentionList.map((emp, idx) => {
+                                const totalPts = getEmpTotalPointsDisplay(emp);
+                                const ratingLetter = formatRatingLetter(getEmpRatingDisplay(emp));
+                                const avgComp = getEmpAvgCompletionRate(emp).toFixed(0) + '%';
+                                const isD = ratingLetter.includes('D');
+
+                                return (
+                                  <button
+                                    key={`attn-web-${emp.employeeName}-${idx}`}
+                                    type="button"
+                                    onClick={() => setSelectedBonusEmployee(emp)}
+                                    className="w-full py-2.5 first:pt-1 last:pb-1 flex items-center justify-between text-left hover:bg-slate-50 rounded-md px-1.5 -mx-1.5 transition-colors cursor-pointer group"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="font-semibold text-slate-900 text-sm truncate group-hover:text-emerald-700 transition-colors">
+                                        {emp.employeeName}
+                                      </div>
+                                      <div className="text-xs text-slate-500">
+                                        Xếp loại <span className={`font-semibold ${isD ? 'text-rose-600' : 'text-slate-700'}`}>{ratingLetter}</span> · TB: <span className="font-semibold text-slate-700 font-mono tabular-nums">{avgComp}</span>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-2 shrink-0 ml-3">
+                                      <span className="font-bold text-slate-900 text-sm font-mono tabular-nums">
+                                        {totalPts}
+                                      </span>
+                                      <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-600 transition-colors" />
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Cột Phải (lg:col-span-7): Tỉ Lệ Hoàn Thành Toàn Đội */}
+                      <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-4 sm:p-5 flex flex-col">
+                        <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+                          <h4 className="font-bold text-slate-900 text-sm sm:text-base">
+                            Tỉ Lệ Hoàn Thành Toàn Đội
+                          </h4>
+                          <span className="text-xs text-slate-500">
+                            
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4 my-auto">
                           {teamGroupStats.map((grp, gIdx) => {
                             const pctVal = grp.avgRatePct;
                             const progressWidth = Math.min(100, Math.max(0, pctVal));
                             const isFinished = pctVal >= 100;
 
                             return (
-                              <div key={`team-grp-web-${gIdx}`} className="space-y-1.5 p-2.5 rounded-xl bg-slate-50/60 border border-slate-200">
-                                <div className="flex items-center justify-between">
-                                  <span className="font-black text-slate-800 text-xs md:text-sm lg:text-base tracking-tight truncate pr-2" title={grp.name}>
+                              <div key={`team-grp-web-${gIdx}`} className="space-y-1.5 pb-3 border-b border-slate-100 last:border-b-0">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-semibold text-slate-800 text-xs sm:text-sm truncate" title={grp.name}>
                                     {grp.name}
                                   </span>
-                                  <span className="font-black text-slate-900 text-xs md:text-sm lg:text-base font-mono shrink-0">
+                                  <span className="hidden">
                                     {grp.displayPoints} điểm
                                   </span>
                                 </div>
 
-                                <div className="flex items-center gap-2.5">
-                                  <div className="flex-1 bg-slate-200/80 h-2.5 rounded-full overflow-hidden">
-                                    <div 
+                                <div className="flex items-center gap-3">
+                                  <div className="flex-1 bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                                    <div
                                       className={`h-full rounded-full transition-all duration-300 ${
-                                        isFinished 
-                                          ? 'bg-emerald-500' 
-                                          : pctVal >= 80 
-                                          ? 'bg-teal-500' 
-                                          : pctVal >= 50 
-                                          ? 'bg-amber-500' 
+                                        isFinished
+                                          ? 'bg-emerald-600'
+                                          : pctVal >= 50
+                                          ? 'bg-amber-500'
                                           : 'bg-rose-500'
                                       }`}
                                       style={{ width: `${progressWidth}%` }}
                                     />
                                   </div>
-                                  <span className={`text-xs md:text-sm lg:text-base font-black font-mono shrink-0 min-w-[48px] text-right ${
-                                    isFinished ? 'text-emerald-700' : 'text-slate-800'
+                                  <span className={`text-xs sm:text-sm font-bold font-mono tabular-nums shrink-0 min-w-[46px] text-right ${
+                                    isFinished ? 'text-emerald-700' : pctVal >= 50 ? 'text-slate-700' : 'text-rose-600'
                                   }`}>
                                     {grp.displayRate}
                                   </span>
@@ -5154,256 +4764,193 @@ export default function TargetAnalysis({
                           })}
                         </div>
                       </div>
-
-                      <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs md:text-sm text-slate-600 font-semibold">
-                        <span>Màu sắc tiến độ:</span>
-                        <div className="flex items-center gap-3">
-                          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Đạt ≥100%</span>
-                          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-teal-500 inline-block" /> 80-99%</span>
-                          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" /> 50-79%</span>
-                          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block" /> &lt;50%</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* HÀNG 2: BẢNG TỔNG HỢP TOÀN BỘ NHÂN SỰ VÀ 9 NHÓM SẢN PHẨM (DESKTOP DATA TABLE - OUTLINE RÕ RÀNG CHO TRÌNH CHIẾU / HỌP) */}
-                  <div className="bg-white rounded-2xl border border-slate-300 shadow-xs overflow-hidden">
-                    {/* Bảng Toolbar & Filter Header */}
-                    <div className="p-5 border-b border-slate-300 flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-slate-50/70">
-                      <div>
-                        <h4 className="font-black text-slate-900 text-lg md:text-xl uppercase tracking-tight">
-                          BẢNG ĐÁNH GIÁ THƯỞNG NĂM CHI TIẾT
-                        </h4>
-                        <p className="text-xs md:text-sm text-slate-600 font-semibold mt-1">
-                          Hiển thị {displayedEmployeeList.length} / {totalEmp} nhân sự • Xem nhanh điểm số 9 nhóm và tổng điểm
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-3">
-                        {/* Search bar desktop */}
-                        <div className="relative min-w-[260px]">
-                          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            value={bonusSearchKeyword}
-                            onChange={(e) => setBonusSearchKeyword(e.target.value)}
-                            placeholder="Tìm kiếm nhân viên..."
-                            className="w-full pl-9 pr-8 py-2 bg-white border border-slate-300 rounded-xl text-xs md:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-all font-medium"
-                          />
-                          {bonusSearchKeyword && (
-                            <button
-                              type="button"
-                              onClick={() => setBonusSearchKeyword('')}
-                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
-                            >
-                              <X className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Filter rating pills desktop */}
-                        <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-300 shadow-2xs">
-                          <button
-                            type="button"
-                            onClick={() => setBonusRatingFilter('all')}
-                            className={`px-3 py-1.5 rounded-lg text-xs md:text-sm font-bold transition-all cursor-pointer ${
-                              bonusRatingFilter === 'all'
-                                ? 'bg-slate-800 text-white shadow-2xs'
-                                : 'text-slate-600 hover:bg-slate-100'
-                            }`}
-                          >
-                            Tất cả ({totalEmp})
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setBonusRatingFilter('A')}
-                            className={`px-3 py-1.5 rounded-lg text-xs md:text-sm font-black transition-all ${
-                              bonusRatingFilter === 'A'
-                                ? 'bg-emerald-700 text-white shadow-2xs'
-                                : 'text-emerald-800 hover:bg-emerald-50'
-                            }`}
-                          >
-                            A ({ratingStats.A.count})
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setBonusRatingFilter('B+')}
-                            className={`px-3 py-1.5 rounded-lg text-xs md:text-sm font-black transition-all ${
-                              bonusRatingFilter === 'B+'
-                                ? 'bg-teal-700 text-white shadow-2xs'
-                                : 'text-teal-800 hover:bg-teal-50'
-                            }`}
-                          >
-                            B+ ({ratingStats['B+'].count})
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setBonusRatingFilter('B')}
-                            className={`px-3 py-1.5 rounded-lg text-xs md:text-sm font-black transition-all ${
-                              bonusRatingFilter === 'B'
-                                ? 'bg-blue-700 text-white shadow-2xs'
-                                : 'text-blue-800 hover:bg-blue-50'
-                            }`}
-                          >
-                            B ({ratingStats.B.count})
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setBonusRatingFilter('C')}
-                            className={`px-3 py-1.5 rounded-lg text-xs md:text-sm font-black transition-all ${
-                              bonusRatingFilter === 'C'
-                                ? 'bg-amber-600 text-white shadow-2xs'
-                                : 'text-amber-800 hover:bg-amber-50'
-                            }`}
-                          >
-                            C ({ratingStats.C.count})
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setBonusRatingFilter('D')}
-                            className={`px-3 py-1.5 rounded-lg text-xs md:text-sm font-black transition-all ${
-                              bonusRatingFilter === 'D'
-                                ? 'bg-rose-600 text-white shadow-2xs'
-                                : 'text-rose-800 hover:bg-rose-50'
-                            }`}
-                          >
-                            D ({ratingStats.D.count})
-                          </button>
-                        </div>
-                      </div>
                     </div>
 
-                    {/* Desktop Table Content - BẢNG OUTLINE HÀNG CỘT RÕ RÀNG & CHỮ TO CHO TRÌNH CHIẾU / HỌP */}
-                    <div className="overflow-x-auto p-3 sm:p-4 bg-slate-50/20">
-                      <table className="w-full text-left border-collapse border border-slate-300 min-w-[1150px] bg-white">
-                        <thead>
-                          <tr className="bg-slate-100 text-slate-800 border-b border-slate-300 text-xs md:text-sm lg:text-base font-black uppercase tracking-wider">
-                            <th className="py-3.5 px-4 border border-slate-300 whitespace-nowrap min-w-[180px]">Nhân viên</th>
-                            {BONUS_GROUP_COLUMNS.map((col, idx) => (
-                              <th key={`th-col-${idx}`} className="py-3.5 px-2.5 text-center font-black text-slate-800 whitespace-nowrap border border-slate-300">
-                                {col.label}
-                              </th>
+                    {/* HÀNG 2: BẢNG ĐÁNH GIÁ THƯỞNG NĂM CHI TIẾT */}
+                    <div className={`bg-white rounded-xl border overflow-hidden ${isTetTheme ? 'border-[#D9B66F]/55 shadow-[0_2px_10px_rgba(217,182,111,0.08)]' : 'border-slate-200'}`}>
+                      {/* Bảng Toolbar & Filter Header */}
+                      <div className={`px-4 sm:px-5 py-3.5 border-b flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${isTetTheme ? 'bg-[#FFF3EC]/50 border-[#F0E3DB]' : 'bg-white border-slate-200'}`}>
+                        <div className="flex items-baseline gap-2.5">
+                          <h4 className="font-bold text-slate-900 text-sm sm:text-base">
+                            Bảng đánh giá thưởng năm chi tiết
+                          </h4>
+                          <span className="hidden">
+                            {displayedEmployeeList.length} / {totalEmp} nhân sự
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <div className="hidden">
+                            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="text"
+                              value={bonusSearchKeyword}
+                              onChange={(e) => setBonusSearchKeyword(e.target.value)}
+                              placeholder="Tìm kiếm nhân viên..."
+                              className="w-full h-9 pl-9 pr-8 bg-slate-50 border border-slate-200 rounded-lg text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-all"
+                            />
+                            {bonusSearchKeyword && (
+                              <button
+                                type="button"
+                                onClick={() => setBonusSearchKeyword('')}
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="inline-flex items-center gap-0.5 bg-slate-100 p-1 rounded-lg">
+                            {[
+                              { id: 'all' as const, label: `Tất cả (${totalEmp})` },
+                              { id: 'A' as const, label: `A (${ratingStats.A.count})` },
+                              { id: 'B+' as const, label: `B+ (${ratingStats['B+'].count})` },
+                              { id: 'B' as const, label: `B (${ratingStats.B.count})` },
+                              { id: 'C' as const, label: `C (${ratingStats.C.count})` },
+                              { id: 'D' as const, label: `D (${ratingStats.D.count})` },
+                            ].map((f) => (
+                              <button
+                                key={`desk-filter-${f.id}`}
+                                type="button"
+                                onClick={() => setBonusRatingFilter(f.id)}
+                                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                                  bonusRatingFilter === f.id
+                                    ? 'bg-white text-slate-900 shadow-2xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                {f.label}
+                              </button>
                             ))}
-                            <th className="py-3.5 px-3.5 text-center whitespace-nowrap border border-slate-300 bg-emerald-100/70 text-emerald-950">
-                              Tổng Điểm
-                            </th>
-                            <th className="py-3.5 px-3.5 text-center whitespace-nowrap border border-slate-300 bg-amber-100/60 text-amber-950">
-                              Xếp Loại
-                            </th>
-                            <th className="py-3.5 px-3.5 text-center w-28 border border-slate-300">Thao tác</th>
-                          </tr>
-                        </thead>
-                        <tbody className="text-xs md:text-sm">
-                          {displayedEmployeeList.length === 0 ? (
-                            <tr>
-                              <td colSpan={13} className="py-12 text-center text-slate-400 font-bold border border-slate-300 text-sm md:text-base">
-                                Không tìm thấy nhân viên phù hợp với bộ lọc.
-                              </td>
-                            </tr>
-                          ) : (
-                            displayedEmployeeList.map((emp, empIdx) => {
-                              const totalPointsVal = getEmpTotalPointsDisplay(emp);
-                              const ratingRaw = getEmpRatingDisplay(emp);
-                              const ratingLetter = formatRatingLetter(ratingRaw);
-                              const ratingBadgeClass = getRatingBadgeStyle(ratingLetter);
+                          </div>
+                        </div>
+                      </div>
 
-                              return (
-                                <tr
-                                  key={`tr-emp-${emp.employeeName}-${empIdx}`}
-                                  onClick={() => setSelectedBonusEmployee(emp)}
-                                  className="border border-slate-300 transition-colors cursor-pointer group even:bg-slate-50/70 odd:bg-white hover:bg-emerald-50/70"
-                                >
-                                  <td className="py-3 px-4 border border-slate-300 whitespace-nowrap">
-                                    <div className="font-black text-slate-900 text-sm md:text-base group-hover:text-emerald-800 transition-colors whitespace-nowrap">
-                                      {emp.employeeName}
-                                    </div>
-                                  </td>
-                                  {BONUS_GROUP_COLUMNS.map((col, cIdx) => {
-                                    const groupVal = getEmpGroupPointsVal(emp, col.key);
-                                    const isGood = groupVal.pct >= 100;
-                                    return (
-                                      <td key={`td-${empIdx}-${cIdx}`} className="py-2.5 px-2 text-center border border-slate-300">
-                                        <div className="font-black text-slate-900 font-mono text-sm md:text-base leading-tight">
-                                          {groupVal.pts}
-                                        </div>
-                                        <div className={`text-xs md:text-sm font-bold font-mono mt-0.5 ${isGood ? 'text-emerald-700 font-black' : groupVal.pct >= 80 ? 'text-teal-700' : groupVal.pct >= 50 ? 'text-amber-700' : 'text-rose-600'}`}>
-                                          {groupVal.rate}
-                                        </div>
-                                      </td>
-                                    );
-                                  })}
-                                  <td className="py-3 px-3.5 text-center font-mono font-black text-emerald-950 text-base md:text-lg lg:text-xl whitespace-nowrap border border-slate-300 bg-emerald-50/50">
-                                    {totalPointsVal}
-                                  </td>
-                                  <td className="py-3 px-3.5 text-center whitespace-nowrap border border-slate-300 bg-amber-50/40">
-                                    <span className={`inline-flex items-center justify-center min-w-[38px] px-3 py-1 rounded-lg text-xs md:text-sm lg:text-base font-black border shadow-2xs ${ratingBadgeClass}`}>
-                                      {ratingLetter}
-                                    </span>
-                                  </td>
-                                  <td className="py-3 px-3.5 text-center border border-slate-300">
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setSelectedBonusEmployee(emp);
-                                      }}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 hover:bg-emerald-600 hover:text-white transition-all text-xs md:text-sm font-bold border border-emerald-300 shadow-2xs"
-                                    >
-                                      <span>Xem</span>
-                                      <ChevronRight className="w-4 h-4" />
-                                    </button>
-                                  </td>
-                                </tr>
-                              );
-                            })
-                          )}
-                        </tbody>
-                      </table>
+                      {/* Desktop Table Content */}
+                      <div className="overflow-x-auto overflow-y-hidden bg-white">
+                        <table className="app-data-table w-full text-left border-collapse min-w-[1050px] bg-white">
+                          <thead>
+                            <tr className="bg-slate-50 text-slate-700 border-b border-slate-200 text-xs md:text-sm lg:text-base font-bold">
+                              <th className="py-3 px-4 border-r border-slate-200 whitespace-nowrap min-w-[175px]">Nhân viên</th>
+                              {BONUS_GROUP_COLUMNS.map((col, idx) => (
+                                <th key={`th-col-${idx}`} className="py-3 px-2.5 text-center font-bold whitespace-nowrap border-r border-slate-200">
+                                  {col.label}
+                                </th>
+                              ))}
+                              <th className="py-3 px-3 text-center whitespace-nowrap border-r border-slate-200">
+                                Tổng điểm
+                              </th>
+                              <th className="py-3 px-3 text-center whitespace-nowrap border-r border-slate-200">
+                                Xếp loại
+                              </th>
+                              <th className="py-3 px-3 text-center w-24">Chi tiết</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200 text-xs md:text-[13px] lg:text-sm text-slate-700 bg-white">
+                            {displayedEmployeeList.length === 0 ? (
+                              <tr>
+                                <td colSpan={13} className="py-12 text-center text-slate-500 text-sm">
+                                  Không tìm thấy nhân viên phù hợp với bộ lọc.
+                                </td>
+                              </tr>
+                            ) : (
+                              displayedEmployeeList.map((emp, empIdx) => {
+                                const totalPointsVal = getEmpTotalPointsDisplay(emp);
+                                const ratingRaw = getEmpRatingDisplay(emp);
+                                const ratingLetter = formatRatingLetter(ratingRaw);
+                                const ratingBadgeClass = getRatingBadgeStyle(ratingLetter);
+
+                                return (
+                                  <tr
+                                    key={`tr-emp-${emp.employeeName}-${empIdx}`}
+                                    onClick={() => setSelectedBonusEmployee(emp)}
+                                    className="transition-colors cursor-pointer group hover:bg-slate-50/80"
+                                  >
+                                    <td className="py-2.5 px-4 border-r border-slate-200 whitespace-nowrap">
+                                      <div className="font-semibold text-slate-900 text-xs md:text-[13px] lg:text-sm group-hover:text-emerald-700 transition-colors">
+                                        {emp.employeeName}
+                                      </div>
+                                    </td>
+                                    {BONUS_GROUP_COLUMNS.map((col, cIdx) => {
+                                      const groupVal = getEmpGroupPointsVal(emp, col.key);
+                                      const isGood = groupVal.pct >= 100;
+                                      return (
+                                        <td key={`td-${empIdx}-${cIdx}`} className="py-2.5 px-2 text-center border-r border-slate-200 font-mono tabular-nums">
+                                          <div className="font-semibold text-slate-900 text-xs md:text-[13px] lg:text-sm leading-tight">
+                                            {groupVal.pts}
+                                          </div>
+                                          <div className={`text-[11px] md:text-xs mt-0.5 ${
+                                            isGood ? 'text-emerald-700 font-semibold' : groupVal.pct >= 50 ? 'text-slate-500' : 'text-rose-600'
+                                          }`}>
+                                            {groupVal.rate}
+                                          </div>
+                                        </td>
+                                      );
+                                    })}
+                                    <td className="py-2.5 px-3 text-center font-mono tabular-nums font-bold text-slate-900 text-xs md:text-[13px] lg:text-sm whitespace-nowrap border-r border-slate-200">
+                                      {totalPointsVal}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-200">
+                                      <span className={`inline-flex items-center justify-center min-w-[34px] px-2.5 py-0.5 rounded-md text-xs font-bold border ${ratingBadgeClass}`}>
+                                        {ratingLetter}
+                                      </span>
+                                    </td>
+                                    <td className="py-2.5 px-3 text-center">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setSelectedBonusEmployee(emp);
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 hover:text-emerald-700 border border-slate-200 transition-colors text-xs font-semibold cursor-pointer"
+                                      >
+                                        <span>Xem</span>
+                                        <ChevronRight className="w-3.5 h-3.5" />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                  {/* 5. MODAL / CHI TIẾT NHÂN VIÊN KHI CHẠM VÀO */}
+                  {/* MODAL: CHI TIẾT NHÂN VIÊN */}
                   <AnimatePresence>
                     {selectedBonusEmployee && (
-                      <div className="app-modal-overlay fixed inset-0 z-[1000] flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+                      <div className="app-modal-overlay fixed inset-0 z-[1000] flex items-center justify-center p-3 sm:p-4 bg-slate-900/50 backdrop-blur-xs overflow-y-auto">
                         <motion.div
                           ref={bonusEmpModalRef}
                           tabIndex={-1}
                           role="dialog"
                           aria-modal="true"
                           aria-label={selectedBonusEmployee.employeeName}
-                          initial={{ opacity: 0, scale: 0.95, y: 15 }}
+                          initial={{ opacity: 0, scale: 0.97, y: 8 }}
                           animate={{ opacity: 1, scale: 1, y: 0 }}
-                          exit={{ opacity: 0, scale: 0.95, y: 15 }}
-                          className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden my-auto outline-none"
+                          exit={{ opacity: 0, scale: 0.97, y: 8 }}
+                          className="bg-white border border-slate-200 rounded-xl shadow-xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden my-auto outline-none"
                         >
-                          {/* Modal Top Header */}
-                          <div className="p-4 sm:p-5 bg-emerald-700 text-white flex items-center justify-between shrink-0">
-                            <div className="flex items-center gap-3">
-                              <Award className="w-6 h-6 text-emerald-200" />
-                              <div>
-                                <h3 className="text-lg md:text-xl font-black text-white leading-tight">
-                                  {selectedBonusEmployee.employeeName}
-                                </h3>
-                                <span className="text-xs text-emerald-100 font-medium">
-                                  Chi tiết đánh giá thưởng năm
-                                </span>
-                              </div>
+                          <div className="px-5 py-4 bg-white border-b border-slate-200 flex items-center justify-between shrink-0">
+                            <div>
+                              <h3 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">
+                                {selectedBonusEmployee.employeeName}
+                              </h3>
+                              <p className="text-xs text-slate-500 mt-0.5">Chi tiết điểm thưởng năm</p>
                             </div>
                             <button
                               type="button"
                               onClick={() => setSelectedBonusEmployee(null)}
-                              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-all cursor-pointer"
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+                              aria-label="Đóng"
                             >
                               <X className="w-5 h-5" />
                             </button>
                           </div>
 
-                          {/* Modal Body */}
-                          <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
-                            {/* KẾT QUẢ ĐÁNH GIÁ */}
+                          <div className="p-5 overflow-y-auto space-y-5">
                             {(() => {
                               const totalPointsVal = getEmpTotalPointsDisplay(selectedBonusEmployee);
                               const ratingRaw = getEmpRatingDisplay(selectedBonusEmployee);
@@ -5415,102 +4962,86 @@ export default function TargetAnalysis({
                               );
 
                               return (
-                                <div className="space-y-4">
-                                  <div className="bg-slate-50 rounded-2xl p-4 sm:p-5 border border-slate-200">
-                                    <div className="text-xs font-black uppercase tracking-wider text-slate-500 mb-2">
-                                      KẾT QUẢ ĐÁNH GIÁ
+                                <>
+                                  <div className="border border-slate-200 rounded-lg grid grid-cols-2 divide-x divide-slate-200 bg-slate-50/50">
+                                    <div className="p-3.5">
+                                      <div className="text-xs text-slate-500 font-medium">Tổng điểm</div>
+                                      <div className="text-3xl font-bold text-slate-900 font-mono tabular-nums mt-0.5">
+                                        {totalPointsVal}
+                                      </div>
                                     </div>
-                                    <div className="flex items-end justify-between">
-                                      <div>
-                                        <div className="text-4xl font-black text-slate-900 font-mono tracking-tight leading-none">
-                                          {totalPointsVal}
-                                        </div>
-                                        <div className="text-xs font-black uppercase tracking-wider text-slate-500 mt-1.5">
-                                          TỔNG ĐIỂM
-                                        </div>
-                                      </div>
-                                      <div className="flex flex-col items-end">
-                                        <span className={`inline-flex items-center justify-center min-w-[50px] px-3.5 py-1.5 rounded-xl text-lg md:text-xl font-black border shadow-2xs ${ratingBadgeClass}`}>
-                                          {ratingLetter}
-                                        </span>
-                                        <div className="text-xs font-black uppercase tracking-wider text-slate-500 mt-1.5">
-                                          XẾP LOẠI
-                                        </div>
-                                      </div>
+                                    <div className="p-3.5 flex flex-col justify-between items-start">
+                                      <div className="text-xs text-slate-500 font-medium">Xếp loại</div>
+                                      <span className={`inline-flex items-center justify-center min-w-[44px] px-3 py-0.5 rounded-md text-base font-bold border mt-1 ${ratingBadgeClass}`}>
+                                        {ratingLetter}
+                                      </span>
                                     </div>
                                   </div>
 
-                                  <div className="border-t border-slate-100" />
-
-                                  {/* 9 NHÓM ĐÁNH GIÁ */}
-                                  <div className="space-y-3.5">
-                                    <div className="text-xs font-black uppercase tracking-wider text-slate-600">
-                                      9 NHÓM CHỈ TIÊU CHI TIẾT
+                                  <div className="space-y-2.5">
+                                    <div className="text-xs font-semibold text-slate-700">
+                                      9 nhóm chỉ tiêu chi tiết
                                     </div>
-                                    {empProductGroups.map((g, gIdx) => {
-                                      const displayName = getGroupDisplayName(g.groupName);
-                                      const targetFormatted = g.target ? formatValue(g.target) : '0';
-                                      const actualFormatted = g.actual ? formatValue(g.actual) : '0';
-                                      const pctVal = g.completionRate * 100;
-                                      const rateDisplay = pctVal.toFixed(1) + '%';
-                                      const pointsDisplay = g.groupPoints !== undefined ? g.groupPoints.toLocaleString('vi-VN') : '0';
-                                      const progressWidth = Math.min(100, Math.max(0, pctVal));
-                                      const isFinished = pctVal >= 100;
+                                    <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg px-3.5">
+                                      {empProductGroups.map((g, gIdx) => {
+                                        const displayName = getGroupDisplayName(g.groupName);
+                                        const targetFormatted = g.target ? formatValue(g.target) : '0';
+                                        const actualFormatted = g.actual ? formatValue(g.actual) : '0';
+                                        const pctVal = g.completionRate * 100;
+                                        const rateDisplay = pctVal.toFixed(1) + '%';
+                                        const pointsDisplay = g.groupPoints !== undefined ? g.groupPoints.toLocaleString('vi-VN') : '0';
+                                        const progressWidth = Math.min(100, Math.max(0, pctVal));
+                                        const isFinished = pctVal >= 100;
 
-                                      return (
-                                        <div key={`modal-grp-${gIdx}`} className="space-y-2 bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
-                                          {/* Row 1: [TÊN NHÓM] [ĐIỂM] */}
-                                          <div className="flex items-center justify-between">
-                                            <span className="font-black text-slate-900 text-sm md:text-base tracking-tight">
-                                              {displayName}
-                                            </span>
-                                            <span className="font-black text-slate-900 text-sm md:text-base font-mono">
-                                              {pointsDisplay} điểm
-                                            </span>
-                                          </div>
-
-                                          {/* Row 2: Chỉ tiêu [giá trị] • Thực hiện [giá trị] */}
-                                          <div className="text-xs md:text-sm text-slate-600 font-medium">
-                                            Chỉ tiêu <span className="text-slate-800 font-bold">{targetFormatted}</span> • Thực hiện <span className="text-slate-900 font-black">{actualFormatted}</span>
-                                          </div>
-
-                                          {/* Row 3: [PROGRESS BAR] [%] */}
-                                          <div className="flex items-center gap-3">
-                                            <div className="flex-1 bg-slate-100 h-2.5 rounded-full overflow-hidden border border-slate-200/80">
-                                              <div 
-                                                className={`h-full rounded-full transition-all duration-300 ${
-                                                  isFinished 
-                                                    ? 'bg-emerald-500' 
-                                                    : pctVal >= 80 
-                                                    ? 'bg-teal-500' 
-                                                    : pctVal >= 50 
-                                                    ? 'bg-amber-500' 
-                                                    : 'bg-rose-500'
-                                                }`}
-                                                style={{ width: `${progressWidth}%` }}
-                                              />
+                                        return (
+                                          <div key={`modal-grp-${gIdx}`} className="py-3 space-y-1.5">
+                                            <div className="flex items-center justify-between gap-2">
+                                              <span className="font-semibold text-slate-900 text-sm">
+                                                {displayName}
+                                              </span>
+                                              <span className="font-bold text-slate-900 text-sm font-mono tabular-nums">
+                                                {pointsDisplay} điểm
+                                              </span>
                                             </div>
-                                            <span className={`text-xs md:text-sm font-black font-mono shrink-0 min-w-[48px] text-right ${
-                                              isFinished ? 'text-emerald-700' : 'text-slate-800'
-                                            }`}>
-                                              {rateDisplay}
-                                            </span>
+
+                                            <div className="text-xs text-slate-500 font-mono tabular-nums">
+                                              Chỉ tiêu: <span className="text-slate-700 font-semibold">{targetFormatted}</span> · Thực hiện: <span className="text-slate-900 font-semibold">{actualFormatted}</span>
+                                            </div>
+
+                                            <div className="flex items-center gap-3">
+                                              <div className="flex-1 bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                                                <div
+                                                  className={`h-full rounded-full transition-all duration-300 ${
+                                                    isFinished
+                                                      ? 'bg-emerald-600'
+                                                      : pctVal >= 50
+                                                      ? 'bg-amber-500'
+                                                      : 'bg-rose-500'
+                                                  }`}
+                                                  style={{ width: `${progressWidth}%` }}
+                                                />
+                                              </div>
+                                              <span className={`text-xs font-bold font-mono tabular-nums shrink-0 min-w-[46px] text-right ${
+                                                isFinished ? 'text-emerald-700' : pctVal >= 50 ? 'text-slate-700' : 'text-rose-600'
+                                              }`}>
+                                                {rateDisplay}
+                                              </span>
+                                            </div>
                                           </div>
-                                        </div>
-                                      );
-                                    })}
+                                        );
+                                      })}
+                                    </div>
                                   </div>
-                                </div>
+                                </>
                               );
                             })()}
                           </div>
 
-                          {/* Modal Footer */}
-                          <div className="p-3 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
+                          <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
                             <button
                               type="button"
                               onClick={() => setSelectedBonusEmployee(null)}
-                              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                              className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                             >
                               Đóng
                             </button>
@@ -5528,35 +5059,32 @@ export default function TargetAnalysis({
       {/* MODAL: Cơ Cấu Tính Điểm & Xếp Loại */}
       <AnimatePresence>
         {showBonusScoringModal && (
-          <div className="app-modal-overlay fixed inset-0 z-[1000] flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="app-modal-overlay fixed inset-0 z-[1000] flex items-center justify-center p-3 sm:p-4 bg-slate-900/50 backdrop-blur-xs">
             <motion.div
               ref={bonusScoringModalRef}
               tabIndex={-1}
               role="dialog"
               aria-modal="true"
               aria-label="Cơ Cấu Tính Điểm & Xếp Loại"
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              initial={{ opacity: 0, scale: 0.97, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden outline-none"
+              exit={{ opacity: 0, scale: 0.97, y: 8 }}
+              className="bg-white border border-slate-200 rounded-xl shadow-xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden outline-none"
             >
               {/* Modal Header */}
-              <div className="px-5 py-4 bg-emerald-700 text-white flex items-center justify-between shrink-0">
-                <div className="flex items-center gap-2.5">
-                  <Award className="w-5 h-5 text-emerald-200" />
-                  <div>
-                    <h3 className="font-black text-base sm:text-lg leading-tight uppercase tracking-wide">
-                      Cơ Cấu Tính Điểm & Xếp Loại
-                    </h3>
-                    <p className="text-emerald-100 text-[11px] font-medium mt-0.5">
-                      Hướng dẫn đánh giá & xét thưởng năm 2026
-                    </p>
-                  </div>
+              <div className="px-5 py-4 bg-white border-b border-slate-200 flex items-center justify-between shrink-0">
+                <div>
+                  <h3 className="font-bold text-slate-900 text-base sm:text-lg leading-tight">
+                    Cơ cấu tính điểm & xếp loại
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Tính điểm dựa trên lũy kế thực hiện / lũy kế chỉ tiêu bán hàng năm 2026
+                  </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowBonusScoringModal(false)}
-                  className="p-1.5 rounded-lg bg-emerald-800/80 hover:bg-emerald-800 text-white transition-colors cursor-pointer"
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
                   title="Đóng"
                 >
                   <X className="w-5 h-5" />
@@ -5564,204 +5092,183 @@ export default function TargetAnalysis({
               </div>
 
               {/* Modal Body */}
-              <div className="p-5 overflow-y-auto space-y-4 text-emerald-950 text-xs">
-                {/* General Rule Notice */}
-                <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xl flex items-start gap-2.5 shadow-2xs">
-                  <Info className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                  <div className="font-extrabold text-emerald-950 text-xs sm:text-sm leading-snug">
-                    Tính điểm dựa trên lũy kế thực hiện / lũy kế chỉ tiêu bán hàng của năm 2026
-                  </div>
-                </div>
-
-                {/* 5 Rules Categories */}
-                <div className="space-y-3">
+              <div className="p-5 overflow-y-auto space-y-4 text-slate-700 text-xs">
+                <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg overflow-hidden">
                   {/* Rule 1: Cao Cấp */}
-                  <div className="bg-white border border-emerald-200 rounded-xl p-3.5 shadow-2xs space-y-2">
-                    <div className="font-black text-sm text-emerald-900 border-b border-emerald-100 pb-1">
-                      1. Cao Cấp
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-semibold">
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Lớn hơn 110%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">20 điểm</div>
+                  <div className="p-3.5 space-y-2">
+                    <div className="font-bold text-sm text-slate-900">1. Cao Cấp</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Lớn hơn 110%</div>
+                        <div className="text-emerald-700 font-bold text-xs font-mono mt-0.5">20 điểm</div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Từ 100% - 110%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">15 điểm</div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Từ 100% - 110%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">15 điểm</div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Từ 90% - dưới 100%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">10 điểm</div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Từ 90% - dưới 100%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">10 điểm</div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Từ 80% - dưới 90%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">5 điểm</div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Từ 80% - dưới 90%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">5 điểm</div>
                       </div>
                     </div>
-                    <div className="text-[11px] italic font-semibold text-amber-700 pt-0.5">
-                      *** HRC không áp dụng tính điểm nhóm SP này.
+                    <div className="text-[11px] text-slate-500">
+                      Lưu ý: HRC không áp dụng tính điểm nhóm sản phẩm này.
                     </div>
                   </div>
 
                   {/* Rule 2: Trung Cấp */}
-                  <div className="bg-white border border-emerald-200 rounded-xl p-3.5 shadow-2xs space-y-2">
-                    <div className="font-black text-sm text-emerald-900 border-b border-emerald-100 pb-1">
-                      2. Trung Cấp
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-semibold">
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Lớn hơn 110%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">15 điểm</div>
+                  <div className="p-3.5 space-y-2">
+                    <div className="font-bold text-sm text-slate-900">2. Trung Cấp</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Lớn hơn 110%</div>
+                        <div className="text-emerald-700 font-bold text-xs font-mono mt-0.5">15 điểm</div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Từ 100% - 110%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">10 điểm</div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Từ 100% - 110%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">10 điểm</div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Từ 90% - dưới 100%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">5 điểm</div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Từ 90% - dưới 100%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">5 điểm</div>
                       </div>
                     </div>
-                    <div className="text-[11px] italic font-semibold text-amber-700 pt-0.5">
-                      *** HRC không áp dụng tính điểm nhóm SP này.
+                    <div className="text-[11px] text-slate-500">
+                      Lưu ý: HRC không áp dụng tính điểm nhóm sản phẩm này.
                     </div>
                   </div>
 
                   {/* Rule 3: Tổng Dầu Đóng Gói Nhỏ */}
-                  <div className="bg-white border border-emerald-200 rounded-xl p-3.5 shadow-2xs space-y-2">
-                    <div className="font-black text-sm text-emerald-900 border-b border-emerald-100 pb-1">
-                      3. Tổng Dầu Đóng Gói Nhỏ <span className="font-semibold text-xs text-slate-600">(Đối với HRC là Tổng Dầu Đóng Gói)</span>
+                  <div className="p-3.5 space-y-2">
+                    <div className="font-bold text-sm text-slate-900">
+                      3. Tổng Dầu Đóng Gói Nhỏ <span className="font-normal text-xs text-slate-500">(Đối với HRC là Tổng Dầu Đóng Gói)</span>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-semibold">
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Lớn hơn 110%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">20 điểm <span className="text-[10px] text-amber-700 block sm:inline">(HRC - 55 điểm)</span></div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Lớn hơn 110%</div>
+                        <div className="text-emerald-700 font-bold text-xs font-mono mt-0.5">20 điểm <span className="text-[10px] text-slate-500 block">(HRC: 55đ)</span></div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Từ 100% - 110%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">15 điểm <span className="text-[10px] text-amber-700 block sm:inline">(HRC - 40 điểm)</span></div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Từ 100% - 110%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">15 điểm <span className="text-[10px] text-slate-500 block">(HRC: 40đ)</span></div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Từ 90% - dưới 100%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">10 điểm <span className="text-[10px] text-amber-700 block sm:inline">(HRC - 25 điểm)</span></div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Từ 90% - dưới 100%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">10 điểm <span className="text-[10px] text-slate-500 block">(HRC: 25đ)</span></div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Từ 80% - dưới 90%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">5 điểm <span className="text-[10px] text-amber-700 block sm:inline">(HRC - 10 điểm)</span></div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Từ 80% - dưới 90%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">5 điểm <span className="text-[10px] text-slate-500 block">(HRC: 10đ)</span></div>
                       </div>
                     </div>
                   </div>
 
                   {/* Rule 4: Ngành Hàng VFM / NDFC / HPC / GẠO / NON - WM */}
-                  <div className="bg-white border border-emerald-200 rounded-xl p-3.5 shadow-2xs space-y-2">
-                    <div className="font-black text-sm text-emerald-900 border-b border-emerald-100 pb-1">
+                  <div className="p-3.5 space-y-2">
+                    <div className="font-bold text-sm text-slate-900">
                       4. Ngành Hàng VFM / NDFC / HPC / GẠO / NON - WM
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 font-semibold">
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Lớn hơn 110%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">25 điểm</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Lớn hơn 110%</div>
+                        <div className="text-emerald-700 font-bold text-xs font-mono mt-0.5">25 điểm</div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Từ 100% - 110%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">20 điểm</div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Từ 100% - 110%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">20 điểm</div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Từ 90% - dưới 100%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">15 điểm</div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Từ 90% - dưới 100%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">15 điểm</div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Từ 80% - dưới 90%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">10 điểm</div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Từ 80% - dưới 90%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">10 điểm</div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center col-span-2 sm:col-span-1">
-                        <div className="text-[11px] text-slate-600">Dưới 80%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">5 điểm</div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center col-span-2 sm:col-span-1">
+                        <div className="text-[11px] text-slate-500">Dưới 80%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">5 điểm</div>
                       </div>
                     </div>
                   </div>
 
                   {/* Rule 5: Ngành Hàng MCC */}
-                  <div className="bg-white border border-emerald-200 rounded-xl p-3.5 shadow-2xs space-y-2">
-                    <div className="font-black text-sm text-emerald-900 border-b border-emerald-100 pb-1">
-                      5. Ngành Hàng MCC
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-semibold">
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Lớn hơn 110%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">20 điểm</div>
+                  <div className="p-3.5 space-y-2">
+                    <div className="font-bold text-sm text-slate-900">5. Ngành Hàng MCC</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Lớn hơn 110%</div>
+                        <div className="text-emerald-700 font-bold text-xs font-mono mt-0.5">20 điểm</div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Từ 100% - 110%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">15 điểm</div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Từ 100% - 110%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">15 điểm</div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Từ 90% - dưới 100%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">10 điểm</div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Từ 90% - dưới 100%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">10 điểm</div>
                       </div>
-                      <div className="bg-emerald-50/70 p-2 rounded-lg border border-emerald-100 text-center">
-                        <div className="text-[11px] text-slate-600">Từ 80% - dưới 90%</div>
-                        <div className="text-emerald-700 font-black text-xs mt-0.5">5 điểm</div>
+                      <div className="bg-slate-50 p-2 rounded-md border border-slate-200 text-center">
+                        <div className="text-[11px] text-slate-500">Từ 80% - dưới 90%</div>
+                        <div className="text-slate-900 font-bold text-xs font-mono mt-0.5">5 điểm</div>
                       </div>
                     </div>
                   </div>
+                </div>
 
-                  {/* Classification Section: Phân Loại Kết Quả Đánh Giá */}
-                  <div className="bg-white border border-emerald-300 rounded-xl p-3.5 shadow-2xs space-y-2.5">
-                    <div className="font-black text-sm text-emerald-950 flex items-center gap-1.5 border-b border-emerald-200 pb-1.5">
-                      <Award className="w-4 h-4 text-emerald-700" />
-                      <span>Phân Loại Kết Quả Đánh Giá</span>
+                {/* Phân loại kết quả đánh giá */}
+                <div className="border border-slate-200 rounded-lg p-3.5 space-y-2.5">
+                  <div className="font-bold text-sm text-slate-900">Phân loại kết quả đánh giá</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    <div className="bg-slate-50 border border-slate-200 p-2 rounded-md text-center">
+                      <div className="font-bold text-emerald-700 text-sm">Loại A</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">Từ 180 điểm</div>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 font-semibold">
-                      <div className="bg-emerald-100/70 border border-emerald-300 p-2 rounded-lg text-center">
-                        <div className="font-black text-emerald-950 text-sm">Xếp loại A</div>
-                        <div className="text-[11px] font-bold text-emerald-800 mt-0.5">Từ 180 điểm trở lên</div>
-                      </div>
-                      <div className="bg-emerald-50 border border-emerald-200 p-2 rounded-lg text-center">
-                        <div className="font-black text-emerald-900 text-sm">Xếp loại B+</div>
-                        <div className="text-[11px] font-bold text-emerald-700 mt-0.5">Từ 160 đến dưới 180</div>
-                      </div>
-                      <div className="bg-emerald-50/60 border border-emerald-200 p-2 rounded-lg text-center">
-                        <div className="font-black text-emerald-900 text-sm">Xếp loại B</div>
-                        <div className="text-[11px] font-bold text-emerald-700 mt-0.5">Từ 120 đến dưới 160</div>
-                      </div>
-                      <div className="bg-amber-50/80 border border-amber-200 p-2 rounded-lg text-center">
-                        <div className="font-black text-amber-900 text-sm">Xếp loại C</div>
-                        <div className="text-[11px] font-bold text-amber-800 mt-0.5">Từ 80 đến dưới 120</div>
-                      </div>
-                      <div className="bg-rose-50/80 border border-rose-200 p-2 rounded-lg text-center col-span-2 sm:col-span-1">
-                        <div className="font-black text-rose-900 text-sm">Xếp loại D</div>
-                        <div className="text-[11px] font-bold text-rose-800 mt-0.5">Dưới 80 điểm</div>
-                      </div>
+                    <div className="bg-slate-50 border border-slate-200 p-2 rounded-md text-center">
+                      <div className="font-bold text-slate-900 text-sm">Loại B+</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">160 - dưới 180</div>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 p-2 rounded-md text-center">
+                      <div className="font-bold text-slate-900 text-sm">Loại B</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">120 - dưới 160</div>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 p-2 rounded-md text-center">
+                      <div className="font-bold text-amber-700 text-sm">Loại C</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">80 - dưới 120</div>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 p-2 rounded-md text-center col-span-2 sm:col-span-1">
+                      <div className="font-semibold text-rose-700 tabular-nums text-sm">Loại D</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">Dưới 80 điểm</div>
                     </div>
                   </div>
+                </div>
 
-                  {/* Notes & Discipline Section: Lưu Ý */}
-                  <div className="bg-amber-50/60 border border-amber-300 rounded-xl p-3.5 shadow-2xs space-y-2">
-                    <div className="font-black text-xs text-amber-950 uppercase tracking-wider flex items-center gap-1.5 border-b border-amber-200 pb-1">
-                      <Info className="w-4 h-4 text-amber-700" />
-                      <span>Lưu Ý Về Kỷ Luật & Hạ Bậc Thưởng</span>
-                    </div>
-                    <ul className="space-y-1.5 text-[11px] text-amber-950 font-medium leading-relaxed list-disc list-inside">
-                      <li>
-                        Với những trường hợp vi phạm kỉ luật ở mức nhắc nhở, cảnh cáo bằng văn bản, Nhà phân phối / GSTT sẽ <strong className="font-black text-amber-900">hạ 01 bậc đánh giá</strong> nhưng tối đa không quá 02 bậc thưởng Tết của Nhân viên đó.
-                      </li>
-                      <li>
-                        Với những trường hợp Nhân viên vi phạm kỉ luật nghiêm trọng, nhận <strong className="font-black text-rose-700">từ 03 văn bản nhắc nhở/ cảnh cáo trở lên</strong>, Nhà phân phối / GSTT sẽ <strong className="font-black text-rose-800">không áp dụng đánh giá thưởng Tết</strong> đối với Nhân viên đó.
-                      </li>
-                    </ul>
-                  </div>
+                {/* Lưu ý kỷ luật */}
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-1.5">
+                  <div className="font-bold text-xs text-slate-900">Lưu ý về kỷ luật & hạ bậc thưởng</div>
+                  <ul className="space-y-1 text-[11px] text-slate-600 leading-relaxed list-disc list-inside">
+                    <li>
+                      Vi phạm kỷ luật mức nhắc nhở, cảnh cáo bằng văn bản: Nhà phân phối / GSTT sẽ <strong className="text-slate-900">hạ 01 bậc đánh giá</strong> (tối đa không quá 02 bậc thưởng Tết).
+                    </li>
+                    <li>
+                      Nhân viên nhận <strong className="text-rose-700">từ 03 văn bản nhắc nhở / cảnh cáo trở lên</strong>: Nhà phân phối / GSTT sẽ <strong className="text-rose-700">không áp dụng đánh giá thưởng Tết</strong>.
+                    </li>
+                  </ul>
                 </div>
               </div>
 
               {/* Modal Footer */}
-              <div className="p-4 bg-slate-50 border-t border-emerald-200 flex justify-end shrink-0">
+              <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
                 <button
                   type="button"
                   onClick={() => setShowBonusScoringModal(false)}
-                  className="px-5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-extrabold text-xs transition-colors shadow-xs cursor-pointer"
+                  className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-semibold text-xs transition-colors cursor-pointer"
                 >
-                  Đóng Hướng Dẫn
+                  Đóng
                 </button>
               </div>
             </motion.div>
@@ -5770,7 +5277,7 @@ export default function TargetAnalysis({
       </AnimatePresence>
 
       {/* Zalo Share Modal for Product Detail / Category Targets */}
-      {targetZaloModalState && (
+      {typeof document !== 'undefined' && targetZaloModalState && createPortal(
         <ZaloShareImageModal
           isOpen={targetZaloModalState.isOpen}
           onClose={() => setTargetZaloModalState(null)}
@@ -5780,7 +5287,9 @@ export default function TargetAnalysis({
           blob={targetZaloModalState.blob}
           fileName={targetZaloModalState.fileName}
           copied={targetZaloModalState.copied}
-        />
+          zIndexClass="z-[1000000]"
+        />,
+        document.body
       )}
       {/* Sector Icon Picker Modal */}
       <SectorIconPickerModal
